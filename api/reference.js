@@ -3000,36 +3000,20 @@ async function handleSparkmeterLineChart(request, requestData, oemTarget) {
 
 const isUuid = (val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(val || "").trim());
 
-const SPARKMETER_SITE_TO_STATION_MAP = {
-  "0619f73f-922d-4ddd-afe5-901c2ae771f7": { stationId: "OTU-COSTAIN", name: "OTU-COSTAIN" },
-  "3a1bb0d2-4521-4f24-bab9-8426d4827480": { stationId: "ADEBAYO", name: "Adebayo" },
-  "655ace31-6683-4521-b8ed-fcb7b32b287c": { stationId: "OLOYAN", name: "Oloyan" },
-  "5c2114b8-9d56-42c1-92de-6180dada42a1": { stationId: "SULE", name: "Sule" },
-  "31454d1f-6cf7-49d2-9567-eb506079ca60": { stationId: "ADEWALE", name: "Adewale" },
-  "a790a744-ee49-4a3f-8995-7843439f4c6f": { stationId: "MILE-13", name: "Mile 13" },
-  "ca0e1988-41c8-4298-a229-1ec1c2f19585": { stationId: "AJEGUNLE", name: "Ajegunle" },
-  "e99e124f-c0a2-4f71-b659-4cf3f7b36cba": { stationId: "ONIPANU", name: "Onipanu" }
-};
-
-const SPARKMETER_STATIC_STATIONS = [
-  { stationId: "OTU-COSTAIN", name: "OTU-COSTAIN", id: "OTU-COSTAIN", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ADEBAYO", name: "Adebayo", id: "ADEBAYO", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "OLOYAN", name: "Oloyan", id: "OLOYAN", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "SULE", name: "Sule", id: "SULE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ADEWALE", name: "Adewale", id: "ADEWALE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "MILE-13", name: "Mile 13", id: "MILE-13", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "AJEGUNLE", name: "Ajegunle", id: "AJEGUNLE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ONIPANU", name: "Onipanu", id: "ONIPANU", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" }
-];
-
-// External site id -> station, read from oem_station_mappings.external_site_id (per OEM).
-// The constant map below is only a fallback for rows the backfill did not reach; once the
-// live rows are confirmed it and SPARKMETER_STATIC_STATIONS can be deleted.
+// External site id -> station, read dynamically from oem_station_mappings.external_site_id (per OEM).
 const dbSiteStationMap = new Map();
 const dbSiteStationMapExpiry = new Map();
 async function refreshSiteStationMap(oemTarget) {
-  const oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
-  if (!oemId || !serviceConfigured()) return;
+  if (!serviceConfigured()) return;
+  let oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  const slug = String(oemTarget?.slug || "").trim().toLowerCase();
+  if (!oemId && slug) {
+    try {
+      const oems = await restRequest(`/oem_manufacturers?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`);
+      oemId = Array.isArray(oems) && oems[0]?.id ? oems[0].id : "";
+    } catch {}
+  }
+  if (!oemId) return;
   if (Date.now() < (dbSiteStationMapExpiry.get(oemId) || 0)) return;
   dbSiteStationMapExpiry.set(oemId, Date.now() + 60000);
   try {
@@ -3037,13 +3021,18 @@ async function refreshSiteStationMap(oemTarget) {
       `/oem_station_mappings?oem_id=eq.${oemId}&external_site_id=not.is.null&select=station_id,community_label,external_site_id`
     );
     for (const r of Array.isArray(rows) ? rows : []) {
-      dbSiteStationMap.set(String(r.external_site_id).trim().toLowerCase(), {
+      const stationInfo = {
         stationId: r.station_id,
         name: r.community_label || r.station_id
-      });
+      };
+      if (r.external_site_id) {
+        dbSiteStationMap.set(String(r.external_site_id).trim().toLowerCase(), stationInfo);
+      }
+      if (r.station_id) {
+        dbSiteStationMap.set(String(r.station_id).trim().toLowerCase(), stationInfo);
+      }
     }
   } catch (error) {
-    // Column absent (migration not applied) or DB unreachable: fall back to the constant map.
     console.warn("[site-station-map]", error instanceof Error ? error.message : String(error));
   }
 }
@@ -3052,14 +3041,6 @@ function resolveSparkmeterStation(siteId) {
   if (!siteId) return { stationId: "UNKNOWN", name: "Unknown" };
   const raw = String(siteId).trim().toLowerCase();
   if (dbSiteStationMap.has(raw)) return dbSiteStationMap.get(raw);
-  if (SPARKMETER_SITE_TO_STATION_MAP[raw]) {
-    return SPARKMETER_SITE_TO_STATION_MAP[raw];
-  }
-  for (const s of SPARKMETER_STATIC_STATIONS) {
-    if (s.stationId.toLowerCase() === raw || s.name.toLowerCase() === raw) {
-      return { stationId: s.stationId, name: s.name };
-    }
-  }
   return { stationId: String(siteId).trim().toUpperCase(), name: String(siteId).trim() };
 }
 
@@ -3098,26 +3079,36 @@ const getSparkmeterInventoryMeters = (oemTarget) => getSparkmeterInventoryRows("
 const getSparkmeterInventoryCustomers = (oemTarget) => getSparkmeterInventoryRows("oem_inventory_customers", sparkmeterCustomersCache, oemTarget);
 
 async function handleSparkmeterStationRead(request, requestData, oemTarget) {
+  await refreshSiteStationMap(oemTarget);
   let stations = [];
-  const mappedOemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
-  if (serviceConfigured() && mappedOemId) {
-    try {
-      const oemId = mappedOemId;
-      const rows = await restRequest(`/oem_station_mappings?oem_id=eq.${encodeURIComponent(oemId)}&order=station_id.asc`);
-      if (Array.isArray(rows) && rows.length > 0) {
-        stations = rows.map((r) => ({
-          stationId: r.station_id,
-          id: r.station_id,
-          name: r.community_label || r.station_id,
-          createId: "Beverly",
-          createDate: r.created_at || "",
-          updateId: "Beverly",
-          updateDate: r.created_at || "",
-          remark: "SparkMeter site"
-        })).filter((s) => s.stationId && s.stationId.toUpperCase() !== "ADMIN");
+  let mappedOemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  const slug = String(oemTarget?.slug || "").trim().toLowerCase();
+  if (serviceConfigured()) {
+    if (!mappedOemId && slug) {
+      try {
+        const oems = await restRequest(`/oem_manufacturers?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`);
+        mappedOemId = Array.isArray(oems) && oems[0]?.id ? oems[0].id : "";
+      } catch {}
+    }
+    if (mappedOemId) {
+      try {
+        const oemId = mappedOemId;
+        const rows = await restRequest(`/oem_station_mappings?oem_id=eq.${encodeURIComponent(oemId)}&order=station_id.asc`);
+        if (Array.isArray(rows) && rows.length > 0) {
+          stations = rows.map((r) => ({
+            stationId: r.station_id,
+            id: r.station_id,
+            name: r.community_label || r.station_id,
+            createId: "Beverly",
+            createDate: r.created_at || "",
+            updateId: "Beverly",
+            updateDate: r.created_at || "",
+            remark: "SparkMeter site"
+          })).filter((s) => s.stationId && s.stationId.toUpperCase() !== "ADMIN");
+        }
+      } catch (error) {
+        console.warn("[sparkmeter-station-read-db]", error instanceof Error ? error.message : String(error));
       }
-    } catch (error) {
-      console.warn("[sparkmeter-station-read-db]", error instanceof Error ? error.message : String(error));
     }
   }
 
