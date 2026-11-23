@@ -30,15 +30,8 @@
             class="pq-select"
             @change="handleStationChange"
           >
-            <option value="ALL">All Stations (8 Mini-Grids)</option>
-            <option value="OTU-COSTAIN">OTU-COSTAIN</option>
-            <option value="ADEBAYO">ADEBAYO</option>
-            <option value="OLOYAN">OLOYAN</option>
-            <option value="SULE">SULE</option>
-            <option value="ADEWALE">ADEWALE</option>
-            <option value="MILE 13">MILE 13</option>
-            <option value="AJEGUNLE">AJEGUNLE</option>
-            <option value="ONIPANU">ONIPANU</option>
+            <option value="ALL">All Stations</option>
+            <option v-for="st in stationOptions" :key="st.stationId" :value="st.stationId">{{ st.name }}</option>
           </BaseSelect>
         </div>
 
@@ -502,6 +495,7 @@ import BaseSelect from "../base/BaseSelect.vue";
 import EChartPanel from "../EChartPanel.vue";
 import { getApi } from "../../services/api.js";
 import { useOemStore } from "../../stores/oem-store.js";
+import { fetchStationOptionsForOem } from "../../services/station-registry.mjs";
 
 export default {
   name: "PowerQualityPage",
@@ -520,6 +514,7 @@ export default {
   },
   data() {
     return {
+      stationOptions: [],
       selectedStation: "ALL",
       pollingInterval: 10000,
       pollTimer: null,
@@ -751,6 +746,7 @@ export default {
     }
   },
   mounted() {
+    fetchStationOptionsForOem(useOemStore()?.currentOem).then((list) => { this.stationOptions = list; }).catch(() => { this.stationOptions = []; });
     this.detectActiveOem();
     this.loadTelemetry();
     this.startPolling();

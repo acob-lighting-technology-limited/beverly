@@ -22,7 +22,7 @@
         <div class="eap-hero-badges">
           <span class="eap-badge eap-badge--live">
             <span class="eap-badge-dot"></span>
-            8 Mini-Grids Online
+            {{ summary.sitesWithLiveData ?? 0 }} of {{ summary.siteCount ?? 0 }} sites reporting
           </span>
           <span v-if="summary.theftAlertSitesCount > 0" class="eap-badge eap-badge--danger eap-badge--pulse">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

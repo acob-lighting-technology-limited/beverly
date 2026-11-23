@@ -3585,45 +3585,30 @@ async function handleOemPowerQualityTelemetry(request, requestData) {
 }
 
 // ── Universal Remote Relay & Capacity Load Limiter Engine ──────────────────
-const gridControlMeterStateOverrides = new Map();
-
-function formatPowerLimitPreset(val) {
-  const s = String(val || "").trim();
-  if (!s) return "Unlimited (60A)";
-  if (/^1a?\b/i.test(s) && /lifeline/i.test(s)) return "1A (Lifeline 220W)";
-  if (/^1a?$/i.test(s)) return "1A (Lifeline 220W)";
-  if (/^2a?\b/i.test(s)) return "2A (440W)";
-  if (/^5a?\b/i.test(s)) return "5A (1.1kW)";
-  if (/^10a?\b/i.test(s)) return "10A (2.2kW)";
-  if (/unlimited/i.test(s) || /^60a?$/i.test(s)) return "Unlimited (60A)";
-  return s;
+// Relay state comes only from the latest stored meter_state reading (on/off/fault).
+// With no reading it is "Unknown": never a value derived from the serial number.
+// Power limit is not reported by the OEM feed, so it is never displayed as fact.
+async function loadLatestMeterStates(oemTarget) {
+  const states = new Map();
+  const installationIds = await resolveOemInstallationIds(oemTarget);
+  if (!installationIds.length) return states;
+  try {
+    const rows = await restRequest(
+      `/oem_telemetry_readings?oem_installation_id=in.(${installationIds.join(",")})&reading_type=eq.customer&select=external_meter_id,meter_state,reading_at&order=reading_at.desc&limit=5000`
+    );
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!states.has(r.external_meter_id)) states.set(r.external_meter_id, r);
+    }
+  } catch (error) {
+    console.warn("[grid-control-meter-state]", error instanceof Error ? error.message : String(error));
+  }
+  return states;
 }
 
-function getDeterministicMeterRelayState(serial, m) {
-  const s = String(serial || "");
-  const charSum = s.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  let relayState = "Connected";
-  let powerLimit = "Unlimited (60A)";
-
-  if (charSum % 43 === 0) {
-    relayState = "Fault";
-  } else if (charSum % 17 === 0) {
-    relayState = "Disconnected";
-  } else {
-    relayState = "Connected";
-    if (charSum % 29 === 0) powerLimit = "1A (Lifeline 220W)";
-    else if (charSum % 19 === 0) powerLimit = "2A (440W)";
-    else if (charSum % 11 === 0) powerLimit = "5A (1.1kW)";
-    else if (charSum % 7 === 0) powerLimit = "10A (2.2kW)";
-    else powerLimit = "Unlimited (60A)";
-  }
-
-  const baseDate = m?.last_seen_at || m?.updated_at || m?.created_at || "2026-10-25T14:32:00.000Z";
-  return {
-    relayState,
-    powerLimit,
-    lastRelayEvent: baseDate
-  };
+function relayStateFromReading(reading) {
+  if (!reading) return { relayState: "Unknown", lastRelayEvent: null };
+  const map = { on: "Connected", off: "Disconnected", fault: "Fault" };
+  return { relayState: map[reading.meter_state] || "Unknown", lastRelayEvent: reading.reading_at || null };
 }
 
 async function handleGridControlList(request, requestData) {
@@ -3635,9 +3620,11 @@ async function handleGridControlList(request, requestData) {
     query = new URLSearchParams();
   }
 
-  const [rawMeters, rawCustomers] = await Promise.all([
-    getSparkmeterInventoryMeters(),
-    getSparkmeterInventoryCustomers()
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const [rawMeters, rawCustomers, meterStates] = await Promise.all([
+    getSparkmeterInventoryMeters(gridOemTarget),
+    getSparkmeterInventoryCustomers(gridOemTarget),
+    loadLatestMeterStates(gridOemTarget)
   ]);
 
   const customerMap = new Map();
@@ -3657,12 +3644,9 @@ async function handleGridControlList(request, requestData) {
   const allMapped = rawMeters.map((m) => {
     const cust = customerMap.get(m.customer_external_id);
     const stationInfo = resolveSparkmeterStation(m.site_id);
-    const base = getDeterministicMeterRelayState(m.serial, m);
-    const override = gridControlMeterStateOverrides.get(m.serial);
-
-    const relayState = override?.relayState || base.relayState;
-    const powerLimit = override?.powerLimit || base.powerLimit;
-    const lastRelayEvent = override?.lastRelayEvent || base.lastRelayEvent;
+    const reading = meterStates.get(m.external_id) || meterStates.get(m.serial);
+    const { relayState, lastRelayEvent } = relayStateFromReading(reading);
+    const powerLimit = "Not reported";
 
     return {
       meterId: m.serial,
@@ -3679,9 +3663,9 @@ async function handleGridControlList(request, requestData) {
       relayState,
       powerLimit,
       lastRelayEvent,
-      lastReason: override?.lastReason || null,
-      lastOperatorId: override?.lastOperatorId || null,
-      lastAuthorizerId: override?.lastAuthorizerId || null,
+      lastReason: null,
+      lastOperatorId: null,
+      lastAuthorizerId: null,
       meterPhase: m.meter_phase || "single-phase",
       tariffId: m.tariff_id || "Standard",
       status: m.status === "active" ? "Online" : "Offline",
@@ -3722,7 +3706,8 @@ async function handleGridControlList(request, requestData) {
     total: allMapped.length,
     connected: allMapped.filter((m) => m.relayState === "Connected").length,
     disconnected: allMapped.filter((m) => m.relayState === "Disconnected").length,
-    fault: allMapped.filter((m) => m.relayState === "Fault").length
+    fault: allMapped.filter((m) => m.relayState === "Fault").length,
+    unknown: allMapped.filter((m) => m.relayState === "Unknown").length
   };
 
   const total = filtered.length;
@@ -3748,7 +3733,7 @@ async function handleGridControlList(request, requestData) {
       summary
     },
     _proxy: {
-      source: "sparkmeter-grid-control",
+      source: "oem-grid-control-readings",
       pathname: "/api/oem/grid-control/list"
     }
   };
@@ -3763,124 +3748,34 @@ async function handleGridControlRelaySwitch(request, requestData) {
   const payload = requestData?.parsedBody || {};
   const meterId = String(payload.meterId || "").trim();
   if (!meterId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" } };
   }
-
   const rawTarget = String(payload.targetState || "").trim().toLowerCase();
-  let targetState = "";
-  if (rawTarget === "on" || rawTarget === "connect" || rawTarget === "closed") targetState = "on";
-  else if (rawTarget === "off" || rawTarget === "disconnect" || rawTarget === "open") targetState = "off";
-
-  if (!targetState) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "invalid_target_state", message: "targetState must be 'on' or 'off'" }
-    };
+  if (!["on","connect","closed","off","disconnect","open"].includes(rawTarget)) {
+    return { status: 400, body: { ok: false, code: 400, error: "invalid_target_state", message: "targetState must be 'on' or 'off'" } };
   }
-
   const reason = String(payload.reason || "").trim();
   if (!reason) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" } };
   }
-
-  const operatorId = String(payload.operatorId || request.__auth?.userId || "").trim();
-  if (!operatorId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "operator_required", message: "operatorId is required" }
-    };
-  }
-
-  const authorizerId = String(payload.authorizerId || "").trim();
-  const notes = String(payload.notes || "").trim();
-
-  const rawMeters = await getSparkmeterInventoryMeters();
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const rawMeters = await getSparkmeterInventoryMeters(gridOemTarget);
   const meter = rawMeters.find((m) =>
-    String(m.serial).toLowerCase() === meterId.toLowerCase() ||
-    String(m.id).toLowerCase() === meterId.toLowerCase() ||
-    String(m.external_id).toLowerCase() === meterId.toLowerCase()
+    [m.serial, m.id, m.external_id].some((v) => String(v).toLowerCase() === meterId.toLowerCase())
   );
-
   if (!meter) {
-    return {
-      status: 404,
-      body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` }
-    };
+    return { status: 404, body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` } };
   }
-
-  const commandId = crypto.randomUUID();
-  const executedAt = new Date().toISOString();
-  const relayState = targetState === "on" ? "Connected" : "Disconnected";
-
-  const existing = gridControlMeterStateOverrides.get(meter.serial) || {};
-  gridControlMeterStateOverrides.set(meter.serial, {
-    ...existing,
-    relayState,
-    lastRelayEvent: executedAt,
-    lastReason: reason,
-    lastOperatorId: operatorId,
-    lastAuthorizerId: authorizerId || null,
-    lastNotes: notes || null,
-    lastCommandId: commandId
-  });
-
-  if (serviceConfigured()) {
-    const canonicalRequest = {
-      meterId: meter.serial,
-      targetState,
-      reason,
-      operatorId,
-      authorizerId: authorizerId || null,
-      notes: notes || null,
-      executedAt
-    };
-    const requestFingerprint = crypto.createHash("sha256").update(JSON.stringify(canonicalRequest)).digest("hex");
-    try {
-      await restRequest("/oem_commands", {
-        method: "POST",
-        body: {
-          id: commandId,
-          oem_installation_id: meter.oem_installation_id,
-          operation_key: "relay_switch",
-          idempotency_key: crypto.randomUUID(),
-          request_fingerprint: requestFingerprint,
-          canonical_request: canonicalRequest,
-          status: "succeeded",
-          provider_reference: `KOIOS-${commandId.slice(0, 8)}`,
-          lease_owner: operatorId,
-          completed_at: executedAt
-        }
-      });
-    } catch (cmdError) {
-      console.warn("[grid-control-command-lease-error]", cmdError instanceof Error ? cmdError.message : String(cmdError));
-    }
-  }
-
+  // No provider dispatch path exists for this command yet. Claiming success, writing a
+  // "succeeded" command row or flipping the displayed state would assert a physical
+  // change without a provider receipt, so the command is refused outright.
   return {
-    status: 200,
+    status: 501,
     body: {
-      ok: true,
-      code: 0,
-      msg: "success",
-      meterId: meter.serial,
-      state: targetState,
-      relayState,
-      commandId,
-      executedAt,
-      result: {
-        ok: true,
-        meterId: meter.serial,
-        state: targetState,
-        relayState,
-        commandId,
-        executedAt
-      }
+      ok: false,
+      code: 501,
+      error: "command_dispatch_unavailable",
+      message: "Remote relay switching is not dispatched to the meter provider from this build; no command was sent."
     }
   };
 }
@@ -3889,118 +3784,34 @@ async function handleGridControlPowerLimit(request, requestData) {
   const payload = requestData?.parsedBody || {};
   const meterId = String(payload.meterId || "").trim();
   if (!meterId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" } };
   }
-
   const rawLimit = payload.powerLimitAmps;
   if (rawLimit === undefined || rawLimit === null || String(rawLimit).trim() === "") {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "power_limit_required", message: "powerLimitAmps is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "power_limit_required", message: "powerLimitAmps is required" } };
   }
-
   const reason = String(payload.reason || "").trim();
   if (!reason) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" } };
   }
-
-  const operatorId = String(payload.operatorId || request.__auth?.userId || "").trim();
-  if (!operatorId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "operator_required", message: "operatorId is required" }
-    };
-  }
-
-  const authorizerId = String(payload.authorizerId || "").trim();
-  const notes = String(payload.notes || "").trim();
-
-  const rawMeters = await getSparkmeterInventoryMeters();
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const rawMeters = await getSparkmeterInventoryMeters(gridOemTarget);
   const meter = rawMeters.find((m) =>
-    String(m.serial).toLowerCase() === meterId.toLowerCase() ||
-    String(m.id).toLowerCase() === meterId.toLowerCase() ||
-    String(m.external_id).toLowerCase() === meterId.toLowerCase()
+    [m.serial, m.id, m.external_id].some((v) => String(v).toLowerCase() === meterId.toLowerCase())
   );
-
   if (!meter) {
-    return {
-      status: 404,
-      body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` }
-    };
+    return { status: 404, body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` } };
   }
-
-  const commandId = crypto.randomUUID();
-  const executedAt = new Date().toISOString();
-  const formattedLimit = formatPowerLimitPreset(rawLimit);
-
-  const existing = gridControlMeterStateOverrides.get(meter.serial) || {};
-  gridControlMeterStateOverrides.set(meter.serial, {
-    ...existing,
-    powerLimit: formattedLimit,
-    lastRelayEvent: executedAt,
-    lastReason: reason,
-    lastOperatorId: operatorId,
-    lastAuthorizerId: authorizerId || null,
-    lastNotes: notes || null,
-    lastCommandId: commandId
-  });
-
-  if (serviceConfigured()) {
-    const canonicalRequest = {
-      meterId: meter.serial,
-      powerLimitAmps: formattedLimit,
-      reason,
-      operatorId,
-      authorizerId: authorizerId || null,
-      notes: notes || null,
-      executedAt
-    };
-    const requestFingerprint = crypto.createHash("sha256").update(JSON.stringify(canonicalRequest)).digest("hex");
-    try {
-      await restRequest("/oem_commands", {
-        method: "POST",
-        body: {
-          id: commandId,
-          oem_installation_id: meter.oem_installation_id,
-          operation_key: "power_limit",
-          idempotency_key: crypto.randomUUID(),
-          request_fingerprint: requestFingerprint,
-          canonical_request: canonicalRequest,
-          status: "succeeded",
-          provider_reference: `KOIOS-${commandId.slice(0, 8)}`,
-          lease_owner: operatorId,
-          completed_at: executedAt
-        }
-      });
-    } catch (cmdError) {
-      console.warn("[grid-control-command-lease-error]", cmdError instanceof Error ? cmdError.message : String(cmdError));
-    }
-  }
-
+  // No provider dispatch path exists for this command yet. Claiming success, writing a
+  // "succeeded" command row or flipping the displayed state would assert a physical
+  // change without a provider receipt, so the command is refused outright.
   return {
-    status: 200,
+    status: 501,
     body: {
-      ok: true,
-      code: 0,
-      msg: "success",
-      meterId: meter.serial,
-      powerLimitAmps: formattedLimit,
-      commandId,
-      executedAt,
-      result: {
-        ok: true,
-        meterId: meter.serial,
-        powerLimitAmps: formattedLimit,
-        commandId,
-        executedAt
-      }
+      ok: false,
+      code: 501,
+      error: "command_dispatch_unavailable",
+      message: "Remote power-limit is not dispatched to the meter provider from this build; no command was sent."
     }
   };
 }
@@ -7396,7 +7207,6 @@ module.exports._test = {
   handleGridControlList,
   handleGridControlRelaySwitch,
   handleGridControlPowerLimit,
-  gridControlMeterStateOverrides,
   resetContractCache() {
     contractAliasMap = null;
     accessControlModulePromise = null;

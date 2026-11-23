@@ -6,7 +6,7 @@
         <div class="relay-badge-row">
           <span class="relay-oem-pill">
             <span class="live-dot" aria-hidden="true"></span>
-            SparkMeter Koios AMI • 3,074 Meters
+            {{ oemName }} • {{ formatNumber(kpiSummary.total) }} Meters
           </span>
           <BaseBadge variant="live">Live Over-The-Air Grid Telemetry</BaseBadge>
         </div>
@@ -106,7 +106,7 @@
         <label class="filter-field">
           <span class="filter-label">Feeder Substation / Site</span>
           <BaseSelect v-model="selectedStation" @change="applyFilters">
-            <option value="all">All Stations (3,074 Meters)</option>
+            <option value="all">All Stations ({{ formatNumber(kpiSummary.total) }} Meters)</option>
             <option v-for="st in stations" :key="st.id" :value="st.id">
               {{ st.name }} ({{ st.id }})
             </option>
@@ -177,7 +177,7 @@
       <!-- Loading State -->
       <div v-if="loading" class="relay-loading-state" role="status">
         <div class="loading-spinner" aria-hidden="true"></div>
-        <p>Querying over-the-air relay states across SparkMeter AMI mesh...</p>
+        <p>Reading latest relay states from stored meter telemetry...</p>
       </div>
 
       <!-- Empty State -->
@@ -620,6 +620,8 @@ import BaseSelect from "../base/BaseSelect.vue";
 import BaseConfirmDialog from "../base/BaseConfirmDialog.vue";
 import { getApi, postApi, getCookie } from "../../services/api.js";
 import { toastSuccess, toastError, toastWarn } from "../../services/toast.js";
+import { useOemStore } from "../../stores/oem-store.js";
+import { fetchStationOptionsForOem } from "../../services/station-registry.mjs";
 
 export default {
   name: "RemoteRelayPage",
@@ -635,30 +637,21 @@ export default {
     return {
       loading: false,
       meters: [],
-      totalMeters: 3074,
+      totalMeters: 0,
       currentPage: 1,
       pageSize: 20,
       kpiSummary: {
-        total: 3074,
-        connected: 2770,
-        disconnected: 238,
-        fault: 66,
-        throttled: 345
+        total: 0,
+        connected: 0,
+        disconnected: 0,
+        fault: 0,
+        throttled: 0
       },
       selectedStation: "all",
       selectedRelayState: "all",
       selectedPowerLimit: "all",
       searchQuery: "",
-      stations: [
-        { id: "OTU-COSTAIN", name: "OTU-COSTAIN" },
-        { id: "ADEBAYO", name: "Adebayo" },
-        { id: "OLOYAN", name: "Oloyan" },
-        { id: "SULE", name: "Sule" },
-        { id: "ADEWALE", name: "Adewale" },
-        { id: "MILE-13", name: "Mile 13" },
-        { id: "AJEGUNLE", name: "Ajegunle" },
-        { id: "ONIPANU", name: "Onipanu" }
-      ],
+      stations: [],
 
       // Relay Switch Modal State
       relayModalOpen: false,
@@ -720,6 +713,10 @@ export default {
     };
   },
   computed: {
+    oemName() {
+      const oem = useOemStore()?.currentOem;
+      return oem?.displayName || useOemStore()?.currentOemId || "OEM";
+    },
     totalPages() {
       return Math.max(1, Math.ceil(this.totalMeters / this.pageSize));
     },
@@ -753,6 +750,9 @@ export default {
   mounted() {
     this.relayOperatorId = getCookie("userId") || getCookie("userName") || "admin";
     this.powerLimitOperatorId = this.relayOperatorId;
+    fetchStationOptionsForOem(useOemStore()?.currentOem)
+      .then((list) => { this.stations = list.map((o) => ({ id: o.stationId, name: o.name })); })
+      .catch(() => { this.stations = []; });
     this.fetchMeters();
   },
   methods: {
@@ -846,11 +846,11 @@ export default {
 
         if (dataPayload.summary) {
           this.kpiSummary = {
-            total: dataPayload.summary.total ?? 3074,
-            connected: dataPayload.summary.connected ?? 2770,
-            disconnected: dataPayload.summary.disconnected ?? 238,
-            fault: dataPayload.summary.fault ?? 66,
-            throttled: this.meters.filter((m) => m.powerLimit && !m.powerLimit.includes("Unlimited")).length * 15 || 345
+            total: dataPayload.summary.total ?? 0,
+            connected: dataPayload.summary.connected ?? 0,
+            disconnected: dataPayload.summary.disconnected ?? 0,
+            fault: dataPayload.summary.fault ?? 0,
+            throttled: 0
           };
         }
       } catch (err) {
@@ -923,7 +923,7 @@ export default {
           this.closeRelayModal();
           await this.fetchMeters();
         } else {
-          throw new Error(res.msg || res.reason || "Relay switch command rejected");
+          throw new Error(res.message || res.msg || res.reason || "Relay switch command rejected");
         }
       } catch (err) {
         console.error("[relay-switch-error]", err);
@@ -972,7 +972,7 @@ export default {
           this.closePowerLimitModal();
           await this.fetchMeters();
         } else {
-          throw new Error(res.msg || res.reason || "Power limit update rejected");
+          throw new Error(res.message || res.msg || res.reason || "Power limit update rejected");
         }
       } catch (err) {
         console.error("[power-limit-error]", err);
