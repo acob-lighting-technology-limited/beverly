@@ -196,12 +196,23 @@ export function referenceDashboardDataset(activeType = 3) {
 
 export function mapDashboardPanels(payloads = []) {
   const sources = payloads.flatMap((payload) => envelopeSources(payload));
-  return {
+  const panel = {
     totalAccountCount: toFiniteNumber(firstDefinedValue(sources, ["totalAccountCount", "accountCount", "accounts", "totalAccounts"], 0), 0),
     totalPurchaseTimes: toFiniteNumber(firstDefinedValue(sources, ["totalPurchaseTimes", "purchaseTimes", "paymentsCount", "transactionCount"], 0), 0),
     totalPurchaseUnit: toFiniteNumber(firstDefinedValue(sources, ["totalPurchaseUnit", "purchaseUnit", "unitsSold", "energySoldKwh", "totalEnergy"], 0), 0),
     totalPurchaseMoney: toFiniteNumber(firstDefinedValue(sources, ["totalPurchaseMoney", "purchaseMoney", "revenue", "amountCollected", "collectedRevenue"], 0), 0)
   };
+  // OEM-scoped panels send an explicit null for a figure they cannot read. Keep that
+  // distinct from a real 0 so the UI can show "unavailable" instead of a fake zero.
+  const keys = ["totalAccountCount", "totalPurchaseTimes", "totalPurchaseUnit", "totalPurchaseMoney", "activeGridSites"];
+  const unavailable = keys.filter((key) => {
+    const owners = sources.filter((source) => source && typeof source === "object" && Object.prototype.hasOwnProperty.call(source, key));
+    return owners.length > 0 && owners.every((source) => source[key] === null);
+  });
+  const activeGridSites = sources.map((source) => source?.activeGridSites).find((value) => Number.isFinite(Number(value)) && value !== null);
+  if (activeGridSites !== undefined) panel.activeGridSites = Number(activeGridSites);
+  if (unavailable.length) panel.unavailable = unavailable;
+  return panel;
 }
 
 export function mapDashboardSeries(payload, options = {}) {

@@ -75,17 +75,16 @@ async function run() {
     assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.code, 0);
-    assert.equal(parsed.data.totalAccountCount, 3074);
-    assert.equal(parsed.data.activeGridSites, 8);
+    // Truthful contract: no stored inventory in the test env => null, never an invented figure.
+    for (const key of ["totalAccountCount", "activeGridSites", "totalPurchaseTimes", "totalPurchaseUnit", "totalPurchaseMoney"]) {
+      assert.ok(parsed.data[key] === null || (typeof parsed.data[key] === "number" && parsed.data[key] >= 0), key + " must be null or a real count");
+    }
+    assert.notEqual(parsed.data.totalAccountCount, 3074);
     assert.equal(parsed.data.vendingStrategy, "direct_credit");
-    assert.ok(parsed.data.totalPurchaseTimes >= 18420);
-    assert.equal(parsed.data.totalPurchaseUnit, 142580.4);
-    assert.equal(parsed.data.totalPurchaseMoney, 52750000.00);
-    assert.equal(parsed.data.allTimeInception, true);
     assert.equal(parsed.data.billingPeriod, "all_time_since_inception");
   });
 
-  await runTest("Dashboard readLineChart returns Sparkmeter series for types 0..3", async () => {
+  await runTest("Dashboard readLineChart returns an honest unavailable series (no fabricated data) for types 0..3", async () => {
     for (const activeType of [0, 1, 2, 3]) {
       const req = mockRequest({
         url: "/api/dashboard/readLineChart",
@@ -101,7 +100,8 @@ async function run() {
       assert.ok(Array.isArray(parsed.data.labels));
       assert.ok(Array.isArray(parsed.data.values));
       assert.equal(parsed.data.labels.length, parsed.data.values.length);
-      assert.ok(parsed.data.labels.length > 0);
+      assert.equal(parsed.data.unavailable, true);
+      assert.equal(parsed.data.labels.length, 0);
     }
   });
 

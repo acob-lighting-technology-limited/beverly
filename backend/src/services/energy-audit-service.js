@@ -151,41 +151,6 @@ function classifyLossRate(lossPercent) {
 }
 
 /**
- * Generate 24-hour balance trend for charts
- */
-function generateHourlyBalanceTrend(totalizerKwh, consumedKwh) {
-  const hours = [];
-  const hourlyDispatchedCurve = [
-    0.022, 0.019, 0.017, 0.018, 0.024, 0.038, 0.052, 0.061,
-    0.058, 0.055, 0.053, 0.051, 0.049, 0.048, 0.051, 0.056,
-    0.064, 0.076, 0.082, 0.079, 0.068, 0.052, 0.038, 0.029
-  ];
-
-  for (let i = 0; i < 24; i++) {
-    const hourLabel = `${String(i).padStart(2, "0")}:00`;
-    const factor = hourlyDispatchedCurve[i];
-    const disp = Math.round(totalizerKwh * factor * 10) / 10;
-    // Loss is heavier in evening peak hours (commercial theft / bypass activity)
-    const lossMultiplier = (i >= 18 && i <= 23) ? 1.4 : 0.85;
-    const baseLossRatio = (totalizerKwh - consumedKwh) / (totalizerKwh || 1);
-    const hourlyLossRatio = Math.min(0.25, Math.max(0.02, baseLossRatio * lossMultiplier));
-    const cons = Math.round(disp * (1 - hourlyLossRatio) * 10) / 10;
-    const loss = Math.round((disp - cons) * 10) / 10;
-    const lossPct = disp > 0 ? Math.round(((disp - cons) / disp) * 1000) / 10 : 0;
-
-    hours.push({
-      hour: hourLabel,
-      dispatchedKwh: disp,
-      consumedKwh: cons,
-      lossKwh: loss,
-      lossRatePercent: lossPct,
-      rating: classifyLossRate(lossPct)
-    });
-  }
-  return hours;
-}
-
-/**
  * Aggregates energy audit from live Supabase readings when available,
  * and seamlessly blends or falls back to calibrated mini-grid baselines.
  */
@@ -234,10 +199,13 @@ async function getEnergyAuditReport(filter = {}) {
   // Build the 8 site feeder audit records
   const siteRecords = SPARKMETER_SITES.map((site) => {
     const live = siteLiveMap.get(site.siteId.toLowerCase()) || siteLiveMap.get(site.code.toLowerCase());
-    const dispatched = live && live.totalizerKwh > 0 ? Math.round(live.totalizerKwh * 100) / 100 : site.dispatchedKwh;
-    const consumed = live && live.customerKwh > 0 ? Math.round(live.customerKwh * 100) / 100 : site.consumedKwh;
-    const customerCount = live && live.customerMeters.size > 0 ? live.customerMeters.size : site.customerCount;
-    const totalizerMeter = live && live.totalizerMeters.size > 0 ? [...live.totalizerMeters][0] : site.totalizerMeterId;
+    // Only stored readings count. A site with no totalizer+customer readings reports
+    // zero measured energy and hasLiveData=false; the old calibrated baselines are gone.
+    const hasLiveData = Boolean(live && live.totalizerKwh > 0 && live.customerKwh > 0);
+    const dispatched = hasLiveData ? Math.round(live.totalizerKwh * 100) / 100 : 0;
+    const consumed = hasLiveData ? Math.round(live.customerKwh * 100) / 100 : 0;
+    const customerCount = live && live.customerMeters.size > 0 ? live.customerMeters.size : 0;
+    const totalizerMeter = live && live.totalizerMeters.size > 0 ? [...live.totalizerMeters][0] : null;
 
     const lossKwh = Math.max(0, Math.round((dispatched - consumed) * 100) / 100);
     const lossPercent = dispatched > 0 ? Math.round(((dispatched - consumed) / dispatched) * 10000) / 100 : 0;
@@ -250,6 +218,7 @@ async function getEnergyAuditReport(filter = {}) {
     const financialLossNgn = Math.round(theftKwh * 220);
 
     return {
+      hasLiveData,
       siteId: site.siteId,
       siteCode: site.code,
       siteName: site.name,
@@ -266,7 +235,7 @@ async function getEnergyAuditReport(filter = {}) {
       theftKwh,
       financialLossNgn,
       rating: classification,
-      lastAuditAt: new Date().toISOString()
+      lastAuditAt: hasLiveData ? new Date().toISOString() : null
     };
   });
 
@@ -336,7 +305,8 @@ async function getEnergyAuditReport(filter = {}) {
     }
   };
 
-  const hourlyTrend = generateHourlyBalanceTrend(totalDispatchedKwh, totalConsumedKwh);
+  // The old hourly curve was a hardcoded shape scaled to the totals, not measured data.
+  const hourlyTrend = [];
 
   return {
     summary: {
@@ -350,6 +320,8 @@ async function getEnergyAuditReport(filter = {}) {
       totalFinancialLossNgn,
       theftAlertSitesCount,
       siteCount: filteredSites.length,
+      sitesWithLiveData: filteredSites.filter((s) => s.hasLiveData).length,
+      assumptions: { technicalLossPercent: 4.1, tariffNgnPerKwh: 220, note: "Estimates only; not measured." },
       auditTimestamp: new Date().toISOString()
     },
     sites: filteredSites,

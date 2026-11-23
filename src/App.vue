@@ -474,16 +474,8 @@ export default {
     },
     currentOemName() {
       if (!this.oemStore?.currentOemId) return "";
-      return (
-        this.oemStore.currentOem?.displayName ||
-        (this.oemStore.currentOemId === "sparkmeter"
-          ? "SparkMeter"
-          : this.oemStore.currentOemId === "miyaji"
-            ? "Miyaji EV"
-            : this.oemStore.currentOemId === "calinmeter"
-              ? "Calinmeter"
-              : this.oemStore.currentOemId)
-      );
+      // Registry display name only; the id is a last resort, never a hardcoded brand.
+      return this.oemStore.currentOem?.displayName || this.oemStore.currentOemId;
     },
     isBatterySwapWorkspace() {
       // True whenever the active URL is inside the battery-swap section.

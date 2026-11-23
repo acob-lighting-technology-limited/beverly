@@ -142,7 +142,7 @@
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
             </svg>
-            <span>Occurred at <strong>{{ kpis.peakTime || '19:45' }}</strong> (Evening peak)</span>
+            <span>Occurred at <strong>{{ kpis.peakTime || '—' }}</strong></span>
           </div>
         </BaseCard>
 
@@ -168,7 +168,7 @@
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
             </svg>
-            <span>Occurred at <strong>{{ kpis.baseloadTime || '03:30' }}</strong> (Deep night)</span>
+            <span>Occurred at <strong>{{ kpis.baseloadTime || '—' }}</strong></span>
           </div>
         </BaseCard>
 
@@ -246,7 +246,7 @@
             </div>
           </div>
           <div class="dc-kpi-value-row">
-            <span class="dc-kpi-val">{{ formatInt(Math.round(kpis.totalEnergyKwh || (kpis.totalEnergyMWh ? kpis.totalEnergyMWh * 1000 : 0))) }}</span>
+            <span class="dc-kpi-val">{{ formatInt(kpis.totalEnergyKwh ?? (kpis.totalEnergyMWh != null ? Math.round(kpis.totalEnergyMWh * 1000) : null)) }}</span>
             <span class="dc-kpi-unit">kWh</span>
           </div>
           <div class="dc-kpi-subtext">
@@ -687,9 +687,11 @@ export default {
       this.loadLoadCurves();
     },
     formatNumber(n) {
-      return Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      if (n === null || n === undefined) return "—";
+      return Number(n).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     },
     formatInt(n) {
+      if (n === null || n === undefined || Number.isNaN(n)) return "—";
       return Number(n || 0).toLocaleString("en-US");
     },
     calculatePeakMargin(load) {
