@@ -3022,9 +3022,36 @@ const SPARKMETER_STATIC_STATIONS = [
   { stationId: "ONIPANU", name: "Onipanu", id: "ONIPANU", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" }
 ];
 
+// External site id -> station, read from oem_station_mappings.external_site_id (per OEM).
+// The constant map below is only a fallback for rows the backfill did not reach; once the
+// live rows are confirmed it and SPARKMETER_STATIC_STATIONS can be deleted.
+const dbSiteStationMap = new Map();
+const dbSiteStationMapExpiry = new Map();
+async function refreshSiteStationMap(oemTarget) {
+  const oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  if (!oemId || !serviceConfigured()) return;
+  if (Date.now() < (dbSiteStationMapExpiry.get(oemId) || 0)) return;
+  dbSiteStationMapExpiry.set(oemId, Date.now() + 60000);
+  try {
+    const rows = await restRequest(
+      `/oem_station_mappings?oem_id=eq.${oemId}&external_site_id=not.is.null&select=station_id,community_label,external_site_id`
+    );
+    for (const r of Array.isArray(rows) ? rows : []) {
+      dbSiteStationMap.set(String(r.external_site_id).trim().toLowerCase(), {
+        stationId: r.station_id,
+        name: r.community_label || r.station_id
+      });
+    }
+  } catch (error) {
+    // Column absent (migration not applied) or DB unreachable: fall back to the constant map.
+    console.warn("[site-station-map]", error instanceof Error ? error.message : String(error));
+  }
+}
+
 function resolveSparkmeterStation(siteId) {
   if (!siteId) return { stationId: "UNKNOWN", name: "Unknown" };
   const raw = String(siteId).trim().toLowerCase();
+  if (dbSiteStationMap.has(raw)) return dbSiteStationMap.get(raw);
   if (SPARKMETER_SITE_TO_STATION_MAP[raw]) {
     return SPARKMETER_SITE_TO_STATION_MAP[raw];
   }
@@ -3040,6 +3067,7 @@ const sparkmeterMetersCache = new Map();
 const sparkmeterCustomersCache = new Map();
 
 async function getSparkmeterInventoryRows(table, cache, oemTarget) {
+  await refreshSiteStationMap(oemTarget);
   const installationIds = await resolveOemInstallationIds(oemTarget);
   if (!installationIds.length) return [];
   const key = installationIds.join(",");
@@ -3448,6 +3476,7 @@ async function handleOemPowerQualityTelemetry(request, requestData) {
   const round = (v, p) => (v === null ? null : Math.round(v * 10 ** p) / 10 ** p);
 
   let readings = [];
+  await refreshSiteStationMap(oemTarget);
   const installationIds = await resolveOemInstallationIds(oemTarget);
   if (installationIds.length) {
     try {
