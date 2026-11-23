@@ -447,7 +447,7 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
                     external_id: 'cmd-universal-1',
                     recipient_id: 'sm-cust-uuid',
                     status: 'processed',
-                    amount: { value: '50.00', currency: 'NGN' },
+                    amount: { value: '46.50', currency: 'NGN' },
                 },
             }), { status: 201 }));
 
@@ -528,7 +528,7 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
                     external_id: 'cmd-universal-1',
                     recipient_id: 'sm-cust-uuid',
                     status: 'processed',
-                    amount: { value: '50.00', currency: 'NGN' },
+                    amount: { value: '46.50', currency: 'NGN' },
                 },
             }), { status: 201 }));
 

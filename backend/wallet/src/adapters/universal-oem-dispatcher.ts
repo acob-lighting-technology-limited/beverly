@@ -31,6 +31,7 @@ import {
 } from '../services/token-engine.js';
 import { hashIdempotency, ledgerKey } from '../services/idempotency.js';
 import { loadInstallationCredentials } from '../services/oem-installation-credentials.js';
+import { resolveOemConfig } from '../services/oem-registry.js';
 import { SparkMeterAdapter } from './sparkmeter-adapter.js';
 import { assertSafeMeterReference } from './sparkmeter-v1.js';
 import {
@@ -210,6 +211,7 @@ export interface UniversalVendDependencies {
     readonly claimOemVendProbeFn?: typeof claimOemVendProbe;
     readonly clearOemQuotaCircuitFn?: typeof clearOemQuotaCircuit;
     readonly recordOemQuotaFailureFn?: typeof recordOemQuotaFailure;
+    readonly resolveOemConfigFn?: (oemIdOrSlug?: string) => Promise<{ vendingStrategy?: string } | null>;
     readonly adapter?: MeterOemAdapter;
     readonly adapterFactory?: (strategy: VendingStrategy, context: any) => MeterOemAdapter;
 }
@@ -255,8 +257,23 @@ export async function executeUniversalVend(
     }
 
     // Determine strategy: meter.vendingStrategy > oemId === 'sparkmeter' > 'sts_token'
-    const isSparkMeter = meter.oemId === 'sparkmeter' || meter.oemId === 'e1532892-e09d-44f9-a9cb-b99b5c9ebecf';
-    const vendingStrategy: VendingStrategy = meter.vendingStrategy ?? (isSparkMeter ? 'direct_credit' : 'sts_token');
+    // The manufacturer registry owns the strategy; never infer it from a hardcoded manufacturer ID.
+    let vendingStrategy: VendingStrategy;
+    if (meter.vendingStrategy) {
+        vendingStrategy = meter.vendingStrategy;
+    } else if (meter.oemId === 'sparkmeter') {
+        vendingStrategy = 'direct_credit';
+    } else if (meter.oemId) {
+        let config;
+        try {
+            config = await (deps.resolveOemConfigFn ?? resolveOemConfig)(meter.oemId);
+        } catch {
+            throw new VendingError('Meter manufacturer could not be verified. No purchase was started.', 'oem_registry_unavailable');
+        }
+        vendingStrategy = config?.vendingStrategy === 'direct_credit' ? 'direct_credit' : 'sts_token';
+    } else {
+        vendingStrategy = 'sts_token';
+    }
 
     // 2. Canary ceiling check for direct credit
     if (vendingStrategy === 'direct_credit' && input.enforceCanaryCeiling && input.amountMinor > 10_000) {
@@ -313,7 +330,12 @@ export async function executeUniversalVend(
 
     // 6. Preview purchase
     const preview = input.preview ?? await doPreview(input.amountMinor, meter.tariffId || 'RESIDENTIAL');
-    const recordedUnits = vendingStrategy === 'direct_credit' ? null : preview.units;
+    // Same model as Calinmeter: the wallet is charged gross, the OEM is credited the VAT-exclusive energy amount.
+    const providerAmountMinor = vendingStrategy === 'direct_credit' ? preview.energyAmountMinor : preview.grossAmountMinor;
+    if (!Number.isSafeInteger(providerAmountMinor) || providerAmountMinor <= 0) {
+        throw new VendingError('Energy amount after VAT is invalid. No purchase was started.', 'invalid_energy_amount');
+    }
+    const recordedUnits =vendingStrategy === 'direct_credit' ? null : preview.units;
     const isThreePhase = input.isThreePhase !== undefined ? input.isThreePhase : meter.isThreePhase === true;
     const meterType: MeterType | null = vendingStrategy === 'direct_credit' && input.isThreePhase == null && meter.isThreePhase == null
         ? null : isThreePhase ? 'three_phase' : 'single_phase';
@@ -428,9 +450,9 @@ export async function executeUniversalVend(
             station_id: meter.stationId,
             tariff_id: meter.tariffId || 'RESIDENTIAL',
             amount_minor: preview.grossAmountMinor,
-            energy_amount_minor: vendingStrategy === 'direct_credit' ? null : preview.energyAmountMinor,
-            vat_amount_minor: vendingStrategy === 'direct_credit' ? null : preview.taxAmountMinor,
-            vat_rate_basis_points: vendingStrategy === 'direct_credit' ? null : preview.vatRateBasisPoints,
+            energy_amount_minor: preview.energyAmountMinor,
+            vat_amount_minor: preview.taxAmountMinor,
+            vat_rate_basis_points: preview.vatRateBasisPoints,
             units_kwh: recordedUnits,
             purchase_mode: input.mode || 'wallet',
             status: 'created',
@@ -497,7 +519,10 @@ export async function executeUniversalVend(
             commandId: po.id,
             customerId: customerExternalId,
             meterId: meterExternalId,
-            amountMinor: preview.grossAmountMinor,
+            // Provider-facing amount (what the OEM credits); reconciliation matches against this.
+            amountMinor: providerAmountMinor,
+            grossAmountMinor: preview.grossAmountMinor,
+            vatAmountMinor: preview.taxAmountMinor,
             currency: 'NGN',
             holdId: hold.id,
             vendingStrategy,
@@ -566,7 +591,7 @@ export async function executeUniversalVend(
         commandId: command.id,
         idempotencyKey: command.idempotency_key,
         externalMeterId: meterExternalId,
-        amountMinor: preview.grossAmountMinor,
+        amountMinor: providerAmountMinor,
         currency: 'NGN',
     };
 
@@ -688,9 +713,9 @@ export async function executeUniversalVend(
                 tariffId: meter.tariffId || 'RESIDENTIAL',
                 amountMinor: preview.grossAmountMinor,
                 grossAmountMinor: preview.grossAmountMinor,
-                energyAmountMinor: vendingStrategy === 'direct_credit' ? null : preview.energyAmountMinor,
-                vatAmountMinor: vendingStrategy === 'direct_credit' ? null : preview.taxAmountMinor,
-                vatRateBasisPoints: vendingStrategy === 'direct_credit' ? null : preview.vatRateBasisPoints,
+                energyAmountMinor: preview.energyAmountMinor,
+                vatAmountMinor: preview.taxAmountMinor,
+                vatRateBasisPoints: preview.vatRateBasisPoints,
                 units: recordedUnits,
                 token: finalToken,
                 providerReference: outcome.providerReference,

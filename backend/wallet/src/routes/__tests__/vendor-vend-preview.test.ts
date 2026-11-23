@@ -118,14 +118,14 @@ describe('Vendor vending preview HTTP seam', () => {
     it('describes a direct-credit payment instead of an STS token plan', async () => {
         mocks.lookupMeter.mockResolvedValue({ meterId: 'SM-1', customerId: 'customer-1', stationId: 'TUNGA',
             tariffId: 'TARIFF', oemId: 'sparkmeter', vendingStrategy: 'direct_credit' });
-        mocks.previewPurchaseWithPolicy.mockResolvedValue({ grossAmountMinor: 10600 });
+        mocks.previewPurchaseWithPolicy.mockResolvedValue({ grossAmountMinor: 10600, energyAmountMinor: 10000, taxAmountMinor: 600 });
         const app = await appForPreview();
         const response = await app.inject({ method: 'POST', url: '/vend/live-plan',
             payload: { meterId: 'SM-1', amountMinor: 10600, mode: 'wallet' } });
         await app.close();
         expect(response.statusCode).toBe(200);
         expect(response.json()).toMatchObject({ liveWrite: false, vendingStrategy: 'direct_credit',
-            payment: { method: 'POST', path: '/api/v1/customers/customer-1/payments', body: { amount: '106.00' } },
+            payment: { method: 'POST', path: '/api/v1/customers/customer-1/payments', body: { amount: '100.00' } },
             tokenGeneration: null, remoteSend: null });
     });
 
