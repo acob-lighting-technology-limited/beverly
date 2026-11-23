@@ -15,7 +15,7 @@ import { OemContractError } from '@beverly/oem-contracts';
 import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
 import { validateOemEndpoint } from '../services/oem-endpoint-security.js';
-import { buildSparkMeterAuthHeaders } from './sparkmeter-v1.js';
+import { assertSafeMeterReference, buildSparkMeterAuthHeaders } from './sparkmeter-v1.js';
 import {
     lookupSparkMeterPayment,
     submitSparkMeterPayment,
@@ -168,11 +168,17 @@ export class SparkMeterAdapter implements MeterOemAdapter {
         if (input.installationId !== this.installationId) {
             throw new OemContractError('OEM_INSTALLATION_INVALID', 'Installation does not match adapter');
         }
+        let meterRef: string;
+        try {
+            meterRef = assertSafeMeterReference(input.externalMeterId);
+        } catch {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Meter reference is invalid');
+        }
         const { data, error } = await this.db
             .from('oem_inventory_meters')
             .select('external_id, site_id, status')
             .eq('oem_installation_id', input.installationId)
-            .or(`external_id.eq.${input.externalMeterId},serial.eq.${input.externalMeterId}`)
+            .or(`external_id.eq.${meterRef},serial.eq.${meterRef}`)
             .eq('status', 'active')
             .maybeSingle();
 
@@ -200,11 +206,17 @@ export class SparkMeterAdapter implements MeterOemAdapter {
             );
         }
 
+        let meterRef: string;
+        try {
+            meterRef = assertSafeMeterReference(command.externalMeterId);
+        } catch {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Meter reference is invalid');
+        }
         const { data: meter, error } = await this.db
             .from('oem_inventory_meters')
             .select('external_id, customer_external_id, site_id')
             .eq('oem_installation_id', command.installationId)
-            .or(`external_id.eq.${command.externalMeterId},serial.eq.${command.externalMeterId}`)
+            .or(`external_id.eq.${meterRef},serial.eq.${meterRef}`)
             .eq('status', 'active')
             .maybeSingle();
 
