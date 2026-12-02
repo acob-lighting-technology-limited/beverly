@@ -155,24 +155,29 @@ async function customerAccountMeters(customerIds: string[] | null, meterQuery: s
 export async function searchCustomers(q: string) {
     const safe = q.trim().replace(/[%,()\\_]/g, '');
     if (safe.length < 2) throw new PueApplianceError('query_too_short', 'Type at least 2 characters to search customers.', 400);
+    const selectCols = 'id, full_name, name, customer_name, phone, email, status';
     const found = new Map<string, Record<string, unknown>>();
-    const byText = await adminClient.from('customers').select('id, full_name, phone, email, status, users(phone)')
-        .or(`full_name.ilike.%${safe}%,phone.ilike.%${safe}%,email.ilike.%${safe}%`).limit(10);
+    const byText = await adminClient.from('customers').select(selectCols)
+        .or(`full_name.ilike.%${safe}%,name.ilike.%${safe}%,customer_name.ilike.%${safe}%,phone.ilike.%${safe}%,email.ilike.%${safe}%`).limit(10);
     if (byText.error) throw mapDbError(byText.error);
     for (const row of byText.data ?? []) found.set((row as { id: string }).id, row as Record<string, unknown>);
 
     const byMeter = await customerAccountMeters(null, safe);
     const extra = [...new Set(byMeter.map((row) => row.customer_id))].filter((id) => !found.has(id));
     if (extra.length) {
-        const more = await adminClient.from('customers').select('id, full_name, phone, email, status, users(phone)').in('id', extra);
+        const more = await adminClient.from('customers').select(selectCols).in('id', extra);
         if (more.error) throw mapDbError(more.error);
         for (const row of more.data ?? []) found.set((row as { id: string }).id, row as Record<string, unknown>);
     }
     const ids = [...found.keys()];
     const meters = await customerAccountMeters(ids, null);
     const meterMatches = new Set<unknown>(byMeter.map((row) => row.customer_id));
-    return [...found.values()].sort((a, b) => Number(meterMatches.has(b.id)) - Number(meterMatches.has(a.id))).slice(0, 10).map(({ users, ...c }) => ({
-        ...c, phone: c.phone || (users as { phone?: string | null } | null)?.phone || null,
+    return [...found.values()].sort((a, b) => Number(meterMatches.has(b.id)) - Number(meterMatches.has(a.id))).slice(0, 10).map((c) => ({
+        id: c.id,
+        full_name: c.full_name || c.name || c.customer_name || null,
+        phone: c.phone || null,
+        email: c.email || null,
+        status: c.status,
         meters: meters.filter((meter) => meter.customer_id === c.id).map((meter) => meter.meter_id).sort(),
     }));
 }
