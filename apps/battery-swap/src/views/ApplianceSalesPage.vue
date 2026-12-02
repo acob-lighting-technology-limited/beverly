@@ -77,84 +77,115 @@
 
     <!-- Sell -->
     <div v-if="mode === 'sell'" class="reg-overlay" @click.self="close" @keydown.esc="close">
-      <form v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="asale-title" data-testid="asale-sell-form" novalidate @submit.prevent="submitSell">
+      <form v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="asale-title" data-testid="asale-sell-form" novalidate @submit.prevent="onSellFormSubmit">
         <h2 id="asale-title" class="reg-dialog-title">Sell an appliance</h2>
 
-        <div class="reg-field">
-          <label class="reg-label" for="asale-search">Customer <span class="reg-req" aria-hidden="true">*</span></label>
-          <input id="asale-search" v-model="customerQuery" class="reg-input" type="search" autocomplete="off" placeholder="Name, phone, email or meter number" data-testid="asale-customer-search" @input="onCustomerSearch" />
-          <p v-if="store.customersError" class="reg-help" role="alert">{{ store.customersError }}</p>
-          <ul v-if="store.customers.length && !sell.customer" class="app-pick" data-testid="asale-customers">
-            <li v-for="c in store.customers" :key="c.id">
-              <button type="button" class="app-pick-item" :disabled="c.status !== 'active'" :data-testid="`asale-customer-${c.id}`" @click="pickCustomer(c)">
-                <strong>{{ c.full_name ?? 'Unnamed customer' }}</strong>
-                <span>{{ c.phone ?? 'No phone' }}{{ c.status !== 'active' ? ` · ${c.status}` : '' }}</span>
-                <small>{{ c.meters.length ? `Meters: ${c.meters.join(', ')}` : 'No meter on file' }}</small>
-              </button>
-            </li>
-          </ul>
-          <p v-else-if="customerQuery.trim().length >= 2 && !store.customers.length && !sell.customer && !store.customersError" class="reg-help">No Beverly customer matches. Appliance customers must already exist in the Beverly CRM.</p>
-          <p v-if="sell.customer" class="app-chosen" data-testid="asale-customer-chosen">
-            <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
-            <button type="button" class="swap-link" @click="clearCustomer">Change</button>
-          </p>
-        </div>
-        <div v-if="sell.customer" class="reg-field">
-          <label class="reg-label" for="asale-contact-phone">Appliance contact phone (optional)</label>
-          <input id="asale-contact-phone" v-model.trim="sell.contactPhone" type="tel" autocomplete="tel" maxlength="40" class="reg-input" data-testid="asale-contact-phone" aria-describedby="asale-contact-help" />
-          <p id="asale-contact-help" class="reg-help">Save a number for this sale linked to the selected customer and meter. Their sign-in phone stays separate.</p>
-        </div>
-        <div v-if="sell.customer" class="reg-field">
-          <label class="reg-label" for="asale-meter">Meter (optional)</label>
-          <select id="asale-meter" v-model="sell.meterId" class="reg-input" data-testid="asale-meter">
-            <option value="">No meter</option>
-            <option v-for="m in sell.customer.meters" :key="m" :value="m">{{ m }}</option>
-          </select>
+        <nav class="app-stepper" aria-label="Sale steps" data-testid="asale-stepper">
+          <div class="app-step" :class="{ 'is-active': sellStep === 1, 'is-done': sellStep > 1 }" data-testid="asale-step-1">
+            <span class="app-step-dot"><template v-if="sellStep > 1">&#10003;</template><template v-else>1</template></span>
+            <span>Customer</span>
+          </div>
+          <div class="app-step-line" :class="{ 'is-done': sellStep > 1 }"></div>
+          <div class="app-step" :class="{ 'is-active': sellStep === 2, 'is-done': sellStep > 2 }" data-testid="asale-step-2">
+            <span class="app-step-dot"><template v-if="sellStep > 2">&#10003;</template><template v-else>2</template></span>
+            <span>Appliance</span>
+          </div>
+          <div class="app-step-line" :class="{ 'is-done': sellStep > 2 }"></div>
+          <div class="app-step" :class="{ 'is-active': sellStep === 3 }" data-testid="asale-step-3">
+            <span class="app-step-dot">3</span>
+            <span>{{ sell.saleType === 'instalment' ? 'Plan' : 'Confirm' }}</span>
+          </div>
+        </nav>
+
+        <div v-if="sellStep === 1">
+          <div class="reg-field">
+            <label class="reg-label" for="asale-search">Customer <span class="reg-req" aria-hidden="true">*</span></label>
+            <input id="asale-search" v-model="customerQuery" class="reg-input" type="search" autocomplete="off" placeholder="Name, phone, email or meter number" data-testid="asale-customer-search" @input="onCustomerSearch" />
+            <p v-if="store.customersError" class="reg-help" role="alert">{{ store.customersError }}</p>
+            <ul v-if="store.customers.length && !sell.customer" class="app-pick" data-testid="asale-customers">
+              <li v-for="c in store.customers" :key="c.id">
+                <button type="button" class="app-pick-item" :disabled="c.status !== 'active'" :data-testid="`asale-customer-${c.id}`" @click="pickCustomer(c)">
+                  <strong>{{ c.full_name ?? 'Unnamed customer' }}</strong>
+                  <span>{{ c.phone ?? 'No phone' }}{{ c.status !== 'active' ? ` · ${c.status}` : '' }}</span>
+                  <small>{{ c.meters.length ? `Meters: ${c.meters.join(', ')}` : 'No meter on file' }}</small>
+                </button>
+              </li>
+            </ul>
+            <p v-else-if="customerQuery.trim().length >= 2 && !store.customers.length && !sell.customer && !store.customersError" class="reg-help">No Beverly customer matches. Appliance customers must already exist in the Beverly CRM.</p>
+            <p v-if="sell.customer" class="app-chosen" data-testid="asale-customer-chosen">
+              <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
+              <button type="button" class="swap-link" @click="clearCustomer">Change</button>
+            </p>
+          </div>
+          <div v-if="sell.customer" class="reg-field">
+            <label class="reg-label" for="asale-contact-phone">Appliance contact phone (optional)</label>
+            <input id="asale-contact-phone" v-model.trim="sell.contactPhone" type="tel" autocomplete="tel" maxlength="40" class="reg-input" data-testid="asale-contact-phone" aria-describedby="asale-contact-help" />
+            <p id="asale-contact-help" class="reg-help">Save a number for this sale linked to the selected customer and meter. Their sign-in phone stays separate.</p>
+          </div>
+          <div v-if="sell.customer" class="reg-field">
+            <label class="reg-label" for="asale-meter">Meter (optional)</label>
+            <select id="asale-meter" v-model="sell.meterId" class="reg-input" data-testid="asale-meter">
+              <option value="">No meter</option>
+              <option v-for="m in sell.customer.meters" :key="m" :value="m">{{ m }}</option>
+            </select>
+          </div>
         </div>
 
-        <div class="reg-field">
-          <label class="reg-label" for="asale-unit">Appliance unit <span class="reg-req" aria-hidden="true">*</span></label>
-          <select id="asale-unit" v-model="sell.applianceId" class="reg-input" data-testid="asale-unit" @change="onUnitChosen">
-            <option value="">Choose…</option>
-            <option v-for="u in unitChoices" :key="u.id" :value="u.id">{{ u.label }}</option>
-          </select>
-          <p v-if="!unitChoices.length" class="reg-help">No units are in stock. Register units under Appliance units.</p>
+        <div v-else-if="sellStep === 2">
+          <div class="reg-field">
+            <label class="reg-label" for="asale-unit">Appliance unit <span class="reg-req" aria-hidden="true">*</span></label>
+            <select id="asale-unit" v-model="sell.applianceId" class="reg-input" data-testid="asale-unit" @change="onUnitChosen">
+              <option value="">Choose…</option>
+              <option v-for="u in unitChoices" :key="u.id" :value="u.id">{{ u.label }}</option>
+            </select>
+            <p v-if="!unitChoices.length" class="reg-help">No units are in stock. Register units under Appliance units.</p>
+          </div>
+
+          <div class="reg-field">
+            <label class="reg-label" for="asale-type">Payment</label>
+            <select id="asale-type" v-model="sell.saleType" class="reg-input" data-testid="asale-type">
+              <option value="instalment">Instalment</option>
+              <option value="full">Full payment</option>
+            </select>
+          </div>
+          <div class="reg-field">
+            <label class="reg-label" for="asale-total">Price (₦) <span class="reg-req" aria-hidden="true">*</span></label>
+            <input id="asale-total" v-model="sell.total" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-total" />
+          </div>
+          <div class="reg-field">
+            <label class="reg-label" for="asale-deposit">{{ sell.saleType === 'full' ? 'Paid now (₦)' : 'Initial deposit — 10% (₦)' }}</label>
+            <input id="asale-deposit" v-model="sell.deposit" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-deposit" :readonly="sell.saleType === 'instalment'" />
+            <p class="reg-help">{{ sell.saleType === 'full' ? 'Enter the whole price if the customer has paid, or leave empty.' : 'Calculated automatically from the contract price.' }}</p>
+          </div>
         </div>
 
-        <div class="reg-field">
-          <label class="reg-label" for="asale-type">Payment</label>
-          <select id="asale-type" v-model="sell.saleType" class="reg-input" data-testid="asale-type">
-            <option value="instalment">Instalment</option>
-            <option value="full">Full payment</option>
-          </select>
-        </div>
-        <div class="reg-field">
-          <label class="reg-label" for="asale-total">Price (₦) <span class="reg-req" aria-hidden="true">*</span></label>
-          <input id="asale-total" v-model="sell.total" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-total" />
-        </div>
-        <div class="reg-field">
-          <label class="reg-label" for="asale-deposit">{{ sell.saleType === 'full' ? 'Paid now (₦)' : 'Initial deposit — 10% (₦)' }}</label>
-          <input id="asale-deposit" v-model="sell.deposit" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-deposit" :readonly="sell.saleType === 'instalment'" />
-          <p class="reg-help">{{ sell.saleType === 'full' ? 'Enter the whole price if the customer has paid, or leave empty.' : 'Calculated automatically from the contract price.' }}</p>
-        </div>
-        <template v-if="sell.saleType === 'instalment'">
-          <div class="reg-field"><label class="reg-label" for="asale-term">Payment term</label><select id="asale-term" v-model.number="sell.termMonths" class="reg-input" data-testid="asale-term"><option :value="13">13 months</option><option :value="18">18 months</option><option :value="24">24 months</option></select></div>
-          <div class="reg-field"><label class="reg-label" for="asale-first-due">First repayment date</label><input id="asale-first-due" v-model="sell.firstDueOn" type="date" class="reg-input" data-testid="asale-first-due" /></div>
-          <div class="app-plan" data-testid="asale-plan-preview"><strong>{{ sell.termMonths }} fixed repayments</strong><span>{{ nairaFromMinor(planPreview.monthlyMinor) }} per month</span><small>Final month: {{ nairaFromMinor(planPreview.finalMinor) }} · Remaining after deposit: {{ nairaFromMinor(planPreview.remainingMinor) }}</small></div>
-          <div class="reg-field"><label class="reg-label" for="asale-overdue-action">If a payment becomes overdue</label><select id="asale-overdue-action" v-model="sell.overdueAction" class="reg-input" data-testid="asale-overdue-action"><option value="manual">Manual review</option><option value="notify">Notify and open recovery review</option><option value="disconnect" :disabled="!sell.meterId || !isSuperAdmin">Request meter disconnect after grace period</option></select><p class="reg-help">Only a super admin can enable disconnect requests. Automation never claims the meter changed without provider confirmation.</p></div>
-          <div class="reg-field"><label class="reg-label" for="asale-grace">Grace period (days)</label><input id="asale-grace" v-model.number="sell.graceDays" type="number" min="0" max="60" class="reg-input" data-testid="asale-grace" /></div>
-        </template>
-        <div v-if="sell.deposit !== ''" class="reg-field">
-          <label class="reg-label" for="asale-method">Paid by</label>
-          <select id="asale-method" v-model="sell.depositMethod" class="reg-input" data-testid="asale-method">
-            <option v-for="[value, label] in METHODS" :key="value" :value="value">{{ label }}</option>
-          </select>
+        <div v-else>
+          <div class="app-plan app-review" data-testid="asale-review-summary">
+            <strong>{{ sell.customer?.full_name ?? 'Customer' }}</strong>
+            <span>{{ selectedUnitLabel }} · {{ nairaFromMinor(minorFromNaira(sell.total)) }}</span>
+            <small>{{ sell.saleType === 'instalment' ? `10% deposit: ${nairaFromMinor(Math.round((minorFromNaira(sell.total) ?? 0) / 10))}` : `Paid now: ${sell.deposit === '' ? '₦0.00' : nairaFromMinor(minorFromNaira(sell.deposit))}` }}{{ sell.meterId ? ` · Meter ${sell.meterId}` : '' }}</small>
+          </div>
+          <template v-if="sell.saleType === 'instalment'">
+            <div class="reg-field"><label class="reg-label" for="asale-term">Payment term</label><select id="asale-term" v-model.number="sell.termMonths" class="reg-input" data-testid="asale-term"><option :value="13">13 months</option><option :value="18">18 months</option><option :value="24">24 months</option></select></div>
+            <div class="reg-field"><label class="reg-label" for="asale-first-due">First repayment date</label><input id="asale-first-due" v-model="sell.firstDueOn" type="date" class="reg-input" data-testid="asale-first-due" /></div>
+            <div class="app-plan" data-testid="asale-plan-preview"><strong>{{ sell.termMonths }} fixed repayments</strong><span>{{ nairaFromMinor(planPreview.monthlyMinor) }} per month</span><small>Final month: {{ nairaFromMinor(planPreview.finalMinor) }} · Remaining after deposit: {{ nairaFromMinor(planPreview.remainingMinor) }}</small></div>
+            <div class="reg-field"><label class="reg-label" for="asale-overdue-action">If a payment becomes overdue</label><select id="asale-overdue-action" v-model="sell.overdueAction" class="reg-input" data-testid="asale-overdue-action"><option value="manual">Manual review</option><option value="notify">Notify and open recovery review</option><option value="disconnect" :disabled="!sell.meterId || !isSuperAdmin">Request meter disconnect after grace period</option></select><p class="reg-help">Only a super admin can enable disconnect requests. Automation never claims the meter changed without provider confirmation.</p></div>
+            <div class="reg-field"><label class="reg-label" for="asale-grace">Grace period (days)</label><input id="asale-grace" v-model.number="sell.graceDays" type="number" min="0" max="60" class="reg-input" data-testid="asale-grace" /></div>
+          </template>
+          <div v-if="sell.deposit !== ''" class="reg-field">
+            <label class="reg-label" for="asale-method">Paid by</label>
+            <select id="asale-method" v-model="sell.depositMethod" class="reg-input" data-testid="asale-method">
+              <option v-for="[value, label] in METHODS" :key="value" :value="value">{{ label }}</option>
+            </select>
+          </div>
         </div>
 
         <ul v-if="problems.length" class="reg-problems" role="alert" data-testid="asale-problems"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
         <div class="reg-dialog-actions">
-          <button type="button" class="reg-btn" @click="close">Cancel</button>
-          <button type="submit" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="asale-save">{{ saving ? 'Saving…' : 'Record sale' }}</button>
+          <button v-if="sellStep === 1" type="button" class="reg-btn" data-testid="asale-cancel" @click="close">Cancel</button>
+          <button v-else type="button" class="reg-btn" :disabled="saving" data-testid="asale-back" @click="prevSellStep">Back</button>
+          <button v-if="sellStep < 3" type="button" class="reg-btn reg-btn--primary" data-testid="asale-next" @click="nextSellStep">Next</button>
+          <button v-else type="submit" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="asale-save">{{ saving ? 'Saving…' : 'Record sale' }}</button>
         </div>
       </form>
     </div>
@@ -333,6 +364,7 @@ const overdueOnly = ref(false);
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(store.sales.total / 25)));
 const mode = ref(null);
+const sellStep = ref(1);
 const saving = ref(false);
 const problems = ref([]);
 const toast = ref("");
@@ -350,6 +382,7 @@ let searchTimer = null;
 const unitChoices = computed(() =>
   (registry.options["appliance-units"] ?? []).filter((u) => u.status === "in_stock").map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) }))
 );
+const selectedUnitLabel = computed(() => unitChoices.value.find((u) => u.id === sell.applianceId)?.label ?? "Appliance unit");
 const planPreview = computed(() => {
   const total = minorFromNaira(sell.total) ?? 0;
   const deposit = Math.round(total * 0.1);
@@ -374,6 +407,7 @@ function flash(message) {
 function close() { mode.value = null; }
 
 async function openSell() {
+  sellStep.value = 1;
   sell.contactPhone = "";
   const nextMonth = new Date(); nextMonth.setMonth(nextMonth.getMonth() + 1);
   Object.assign(sell, { customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", depositMethod: "cash", termMonths: 18, firstDueOn: nextMonth.toISOString().slice(0, 10), overdueAction: "manual", graceDays: 5 });
@@ -382,6 +416,39 @@ async function openSell() {
   problems.value = [];
   mode.value = "sell";
   await Promise.all([registry.loadOptions("appliance-units"), registry.loadOptions("appliance-types")]);
+}
+function validateSellStep(step) {
+  problems.value = [];
+  if (step === 1) {
+    if (!sell.customer) problems.value.push("Choose a Beverly customer.");
+    return problems.value.length === 0;
+  }
+  const total = minorFromNaira(sell.total);
+  const deposit = sell.saleType === "instalment" ? Math.round((total ?? 0) / 10) : sell.deposit === "" ? 0 : minorFromNaira(sell.deposit);
+  if (step === 2) {
+    if (!sell.applianceId) problems.value.push("Choose an appliance unit.");
+    if (total === null || total <= 0) problems.value.push("Enter the price in naira.");
+    if (deposit === null) problems.value.push("Enter the amount in naira, or leave it empty.");
+    if (total && deposit !== null && deposit > total) problems.value.push("The amount cannot be more than the price.");
+    if (sell.saleType === "full" && deposit && total && deposit !== total) problems.value.push("A full sale takes the whole price, or nothing yet.");
+    return problems.value.length === 0;
+  }
+  return true;
+}
+function nextSellStep() {
+  if (!validateSellStep(sellStep.value)) return;
+  sellStep.value = Math.min(3, sellStep.value + 1);
+}
+function prevSellStep() {
+  problems.value = [];
+  sellStep.value = Math.max(1, sellStep.value - 1);
+}
+function onSellFormSubmit() {
+  if (sellStep.value < 3) {
+    nextSellStep();
+    return;
+  }
+  void submitSell();
 }
 function onCustomerSearch() {
   clearTimeout(searchTimer);
@@ -594,6 +661,16 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); cle
 .app-pick-item small { color: var(--acob-muted); font-size: 12px; }
 .app-chosen { margin: 8px 0 0; padding: 10px 14px; border-radius: var(--acob-radius-md); background: var(--color-success-soft); font-size: 14px; font-weight: 600; }
 .app-plan { display: grid; gap: 4px; padding: 14px; border-radius: var(--acob-radius-md); background: var(--acob-surface); border: 1px solid var(--acob-line); }
+.app-review { margin-bottom: 16px; }
+.app-stepper { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
+.app-step { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--acob-muted); white-space: nowrap; }
+.app-step.is-active { color: var(--acob-text); }
+.app-step.is-done { color: var(--acob-brand-bright); }
+.app-step-dot { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; border: 1px solid var(--acob-line); background: var(--acob-surface); font-size: 12px; font-weight: 700; }
+.app-step.is-active .app-step-dot { border-color: var(--acob-brand-bright); background: var(--acob-brand-bright); color: #08120c; }
+.app-step.is-done .app-step-dot { border-color: var(--acob-brand-bright); color: var(--acob-brand-bright); }
+.app-step-line { flex: 1; height: 1px; background: var(--acob-line); min-width: 12px; }
+.app-step-line.is-done { background: var(--acob-brand-bright); }
 .app-plan span, .app-payment-total { font-variant-numeric: tabular-nums; }
 .app-instalments, .app-schedule { display: grid; gap: 6px; max-height: 280px; overflow: auto; }
 .app-instalments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
