@@ -7,7 +7,7 @@ vi.mock('../../db/supabase.js', () => ({ adminClient: { from } }));
 vi.mock('../push-notifications.js', () => ({ sendWebPush }));
 vi.mock('../../queue/index.js', () => ({ notificationsQueue: { add: queueAdd } }));
 
-import { notifyTokenPurchased, notifyWalletFunded } from '../notifications.js';
+import { notifyDirectCreditPurchased, notifyTokenPurchased, notifyWalletFunded } from '../notifications.js';
 
 describe('customer funding alerts', () => {
     beforeEach(() => {
@@ -96,5 +96,37 @@ describe('customer funding alerts', () => {
         expect(stored[0].body).toContain('47005375572');
         expect(stored[0].body).not.toContain('1234');
         expect(stored[0].metadata).not.toHaveProperty('token');
+    });
+
+    it('stores a SparkMeter direct-credit alert without claiming a token or units', async () => {
+        const stored: any[] = [];
+        from.mockImplementation((table: string) => {
+            if (table === 'customers') return {
+                select: () => ({ eq: () => ({ maybeSingle: async () => ({
+                    data: { id: 'customer-1', phone: null, email: null, full_name: 'Customer', notification_preferences: null },
+                    error: null,
+                }) }) }),
+            };
+            if (table === 'notifications') return {
+                upsert: (row: any) => ({ select: () => ({ maybeSingle: async () => {
+                    stored.push(row);
+                    return { data: { id: 'notice-1' }, error: null };
+                } }) }),
+            };
+            throw new Error(`unexpected table: ${table}`);
+        });
+
+        await notifyDirectCreditPurchased('customer-1', {
+            purchaseOrderId: 'order-2',
+            meterId: 'SM-47005375572',
+            amountMinor: 100000,
+        });
+
+        expect(stored).toHaveLength(1);
+        expect(stored[0].title).toBe('Meter credit processed');
+        expect(stored[0].body).toContain('SM-47005375572');
+        expect(stored[0].body).toContain('SparkMeter processed');
+        expect(stored[0].body).not.toMatch(/token|kWh/i);
+        expect(stored[0].dedupe_key).toBe('direct-credit.purchase.order-2');
     });
 });

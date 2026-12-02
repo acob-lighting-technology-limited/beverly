@@ -29,7 +29,7 @@ import {
     SmsGuardrailError,
     type SmsTrafficKind,
 } from './sms-guardrails.js';
-import { notifyTokenPurchased, sendNotification } from './notifications.js';
+import { notifyDirectCreditPurchased, notifyTokenPurchased, sendNotification } from './notifications.js';
 import { assertStationVendAllowed, StationVendScopeError } from './station-vend-scope.js';
 import { assertWalletDailyDebitLimitAllowed, WalletDebitLimitError } from './kyc-policy.js';
 import { effectiveTierMeterLimit, getKycTierPolicy, KycTierPolicyError } from './kyc-tier-policy.js';
@@ -386,6 +386,12 @@ export async function customerPurchase(input: CustomerPurchaseInput): Promise<Cu
             purchaseOrderId: vendRes.purchaseOrder.id,
             meterId: meter.meterId,
             units: vendRes.units,
+            amountMinor: preview.grossAmountMinor,
+        }).catch(() => undefined);
+    } else if (vendRes.outcomeStatus === 'confirmed_success' && vendRes.vendingStrategy === 'direct_credit') {
+        await notifyDirectCreditPurchased(input.customerId, {
+            purchaseOrderId: vendRes.purchaseOrder.id,
+            meterId: meter.meterId,
             amountMinor: preview.grossAmountMinor,
         }).catch(() => undefined);
     }
