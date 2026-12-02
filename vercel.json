@@ -108,7 +108,10 @@
     { "source": "/wallet-admin", "destination": "/wallet-admin/", "permanent": true },
     { "source": "/wallet-vendor", "destination": "/wallet-vendor/", "permanent": true },
     { "source": "/wallet-customer", "destination": "/wallet-customer/", "permanent": true },
-    { "source": "/battery-swap", "destination": "/battery-swap/", "permanent": true },
+    { "source": "/pue", "destination": "/pue/", "permanent": true },
+    { "source": "/battery-swap", "destination": "/pue/", "permanent": true },
+    { "source": "/battery-swap/", "destination": "/pue/", "permanent": true },
+    { "source": "/battery-swap/:path*", "destination": "/pue/:path*", "permanent": true },
     { "source": "/wallet", "destination": "/wallet/", "permanent": true }
   ],
   "rewrites": [
@@ -122,6 +125,7 @@
     { "source": "/api/v1/webhook/:path*", "destination": "/api/wallet?__pathname=/api/v1/webhook/:path*" },
     { "source": "/api/v1/acobot/:path*", "destination": "/api/wallet?__pathname=/api/v1/acobot/:path*" },
     { "source": "/api/v1/customer/:path*", "destination": "/api/wallet?__pathname=/api/v1/customer/:path*" },
+    { "source": "/api/v1/pue/:path*", "destination": "/api/wallet?__pathname=/api/v1/pue/:path*" },
     { "source": "/api/v1/vendor/:path*", "destination": "/api/wallet?__pathname=/api/v1/vendor/:path*" },
     { "source": "/api/v1/oem/:path*", "destination": "/api/wallet?__pathname=/api/v1/oem/:path*" },
     { "source": "/api/wallet-service/:path*", "destination": "/api/wallet-service" },
@@ -157,9 +161,9 @@
     { "source": "/admin", "destination": "/wallet-admin/index.html" },
     { "source": "/admin/", "destination": "/wallet-admin/index.html" },
     { "source": "/admin/:path*", "destination": "/wallet-admin/index.html" },
-    { "source": "/battery-swap", "destination": "/battery-swap/index.html" },
-    { "source": "/battery-swap/", "destination": "/battery-swap/index.html" },
-    { "source": "/battery-swap/:path*", "destination": "/battery-swap/index.html" },
+    { "source": "/pue", "destination": "/pue/index.html" },
+    { "source": "/pue/", "destination": "/pue/index.html" },
+    { "source": "/pue/:path*", "destination": "/pue/index.html" },
     { "source": "/((?!api/).*)", "destination": "/wallet/index.html" }
   ]
 }

@@ -445,7 +445,7 @@ export default {
   computed: {
     batterySwapUrl() {
       const c = String(import.meta.env?.VITE_BATTERY_SWAP_URL || "").trim();
-      return c || (import.meta.env?.DEV ? `${window.location.protocol}//${window.location.hostname}:5177/` : `${window.location.origin}/battery-swap/`);
+      return c || (import.meta.env?.DEV ? `${window.location.protocol}//${window.location.hostname}:5177/` : `${window.location.origin}/pue/`);
     },
     oemStore() {
       return useOemStore();
@@ -869,7 +869,7 @@ export default {
         const configured = String(import.meta.env?.VITE_BATTERY_SWAP_URL || "").trim();
         const batterySwapUrl = configured || (import.meta.env?.DEV
           ? `${window.location.protocol}//${window.location.hostname}:5177/`
-          : `${window.location.origin}/battery-swap/`);
+          : `${window.location.origin}/pue/`);
         window.location.assign(batterySwapUrl);
         return;
       }

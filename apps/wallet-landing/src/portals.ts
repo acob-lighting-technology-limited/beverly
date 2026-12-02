@@ -25,7 +25,7 @@ const PROD_PORTALS = {
     customer: '/wallet-customer/',
     vendor: '/wallet-vendor/',
     admin: '/wallet-admin/',
-    batterySwap: '/battery-swap/',
+    batterySwap: '/pue/',
 } as const;
 
 const DEFAULT_PORTALS = import.meta.env.DEV ? DEV_PORTALS : PROD_PORTALS;

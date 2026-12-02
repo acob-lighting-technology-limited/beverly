@@ -103,13 +103,14 @@ assert.ok(fs.existsSync(path.join(root, "apps/battery-swap/src/router/index.ts")
 
 const vercelConfig = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"));
 assert.ok(vercelConfig.redirects.some(r => r.source === "/battery-swap"), "vercel.json missing /battery-swap redirect");
-assert.ok(vercelConfig.rewrites.some(r => r.source === "/battery-swap/:path*"), "vercel.json missing /battery-swap rewrite");
+assert.ok(vercelConfig.redirects.some(r => r.source === "/battery-swap/:path*" && r.destination === "/pue/:path*"), "vercel.json missing legacy /battery-swap compatibility redirect");
+assert.ok(vercelConfig.rewrites.some(r => r.source === "/pue/:path*"), "vercel.json missing /pue rewrite");
 
 assert.ok(appContent.includes('batterySwapUrl'), "App.vue missing batterySwapUrl computed property");
 assert.ok(appContent.includes('resolvePostLoginRedirect'), "App.vue missing resolvePostLoginRedirect");
 
 const landingPortalsContent = fs.readFileSync(path.join(root, "apps/wallet-landing/src/portals.ts"), "utf8");
 assert.ok(landingPortalsContent.includes("batterySwap: 'http://localhost:5177/'"), "landing portals.ts missing dev portal");
-assert.ok(landingPortalsContent.includes("batterySwap: '/battery-swap/'"), "landing portals.ts missing prod portal");
+assert.ok(landingPortalsContent.includes("batterySwap: '/pue/'"), "landing portals.ts missing prod portal");
 
 console.log("All Battery Swap standalone operations, detached sidebar & ACOB design tokens checks passed! (100% GREEN)");
