@@ -15,6 +15,7 @@ export const usePueAppliancesStore = defineStore("pue-appliances", {
     sales: emptyList(),
     salesLoading: false,
     salesError: null,
+    salesRequest: 0,
     faults: emptyList(),
     faultsLoading: false,
     faultsError: null,
@@ -27,16 +28,19 @@ export const usePueAppliancesStore = defineStore("pue-appliances", {
   }),
 
   actions: {
-    async loadSales({ page = 1, status = "", typeId = "", overdue = false } = {}) {
+    async loadSales({ page = 1, status = "", typeId = "", overdue = false, scheduled = false, q = "" } = {}) {
+      const request = ++this.salesRequest;
       this.salesLoading = true;
       this.salesError = null;
       try {
-        this.sales = await pueApi.listApplianceSales({ limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, status, typeId, overdue: overdue ? "true" : "" });
+        const sales = await pueApi.listApplianceSales({ limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, status, typeId, overdue: overdue ? "true" : "", scheduled: scheduled ? "true" : "", q });
+        if (request === this.salesRequest) this.sales = sales;
       } catch (error) {
+        if (request !== this.salesRequest) return;
         this.sales = emptyList();
         this.salesError = error.message;
       } finally {
-        this.salesLoading = false;
+        if (request === this.salesRequest) this.salesLoading = false;
       }
     },
 

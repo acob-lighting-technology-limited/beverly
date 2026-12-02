@@ -18,6 +18,14 @@ export const PALETTES = [
 export const theme = ref("light");
 export const palette = ref("yellow");
 
+const brandBase = `${import.meta.env.BASE_URL || "/"}brand/`;
+export function pueLogo(kind, mode, currentPalette = palette.value) {
+  const dark = mode === "dark";
+  if (currentPalette === "yellow") return brandBase + (dark ? "beverly-call-white.png" : "beverly-call.png");
+  if (kind === "mark") return brandBase + (dark ? "beverly-mark-light.png" : "beverly-mark.png");
+  return brandBase + (dark ? "beverly-lockup-white.png" : "beverly-lockup.png");
+}
+
 function apply() {
   const root = document.documentElement;
   root.dataset.theme = theme.value;

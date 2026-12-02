@@ -32,7 +32,7 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     const same = (attempts ?? []).find((attempt) => attempt.status === 'initialized' && attempt.authorization_url && JSON.stringify([...attempt.instalment_ids].sort()) === JSON.stringify([...instalmentIds].sort()));
     if (same) return { reference: same.reference, authorizationUrl: same.authorization_url, amountMinor, reused: true };
     if (attempts?.some((attempt) => attempt.status === 'initialized' || attempt.status === 'needs_review')) {
-        throw new PueApplianceError('checkout_pending', 'Check the previous Paystack payment before starting another checkout.', 409);
+        throw new PueApplianceError('checkout_pending', 'Use Check payment to resume your previous checkout or find its support reference.', 409);
     }
     const email = (sale.customers as unknown as { email?: string | null } | null)?.email || env.PUE_PAYSTACK_FALLBACK_EMAIL;
     if (!email) throw new PueApplianceError('customer_email_needed', 'Paystack needs an email on the customer account.', 422);
@@ -40,13 +40,13 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     const { error: insertError } = await adminClient.from('pue_appliance_paystack_attempts').insert({ reference, sale_id: saleId, instalment_ids: instalmentIds, amount_minor: amountMinor, created_by: actorId });
     if (insertError) throw mapDbError(insertError);
     try {
-        const callback = new URL(customerId ? 'appliance-payments' : 'appliance-sales', (customerId ? env.CUSTOMER_APP_URL : env.PUE_PORTAL_URL).replace(/\/+$/, '') + '/');
-        if (customerId) callback.searchParams.set('sale', saleId);
+        const callback = new URL(customerId ? 'appliance-payments' : 'appliance-repayments', (customerId ? env.CUSTOMER_APP_URL : env.PUE_PORTAL_URL).replace(/\/+$/, '') + '/');
+        callback.searchParams.set('sale', saleId);
         const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata: { purpose: 'pue_appliance_instalment', saleId, instalmentIds } });
         await adminClient.from('pue_appliance_paystack_attempts').update({ authorization_url: init.authorization_url }).eq('reference', reference);
         return { reference, authorizationUrl: init.authorization_url, amountMinor, reused: false };
     } catch {
-        throw new PueApplianceError('paystack_unavailable', 'Paystack could not start the payment.', 503);
+        throw new PueApplianceError('paystack_unavailable', `Paystack checkout could not be confirmed. Use Check payment or give support reference ${reference}.`, 503);
     }
 }
 
@@ -76,12 +76,23 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
 }
 
 export async function verifyAppliancePaystack(saleId: string) {
-    const { data, error } = await adminClient.from('pue_appliance_paystack_attempts').select('reference').eq('sale_id', saleId).eq('status', 'initialized');
+    const { data, error } = await adminClient.from('pue_appliance_paystack_attempts')
+        .select('reference,status,authorization_url,instalment_ids').eq('sale_id', saleId)
+        .in('status', ['initialized', 'needs_review']).order('created_at', { ascending: false });
     if (error) throw mapDbError(error);
     const results = [];
     for (const row of data ?? []) {
-        try { results.push({ reference: row.reference, ...(await applyVerifiedAppliancePaystack(row.reference, await verifyTransaction(row.reference))) }); }
-        catch { results.push({ reference: row.reference, status: 'ignored', reason: 'paystack_unreachable' }); }
+        const context = { reference: row.reference, instalmentIds: row.instalment_ids as string[] };
+        if (row.status === 'needs_review') {
+            results.push({ ...context, status: 'blocked', reason: 'repayment_requires_review' });
+            continue;
+        }
+        try {
+            const outcome = await applyVerifiedAppliancePaystack(row.reference, await verifyTransaction(row.reference));
+            results.push({ ...context, ...outcome, authorizationUrl: outcome.status === 'ignored' ? row.authorization_url : null });
+        } catch {
+            results.push({ ...context, status: 'ignored', reason: 'paystack_unreachable', authorizationUrl: row.authorization_url });
+        }
     }
     return { results };
 }

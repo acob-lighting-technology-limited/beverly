@@ -84,6 +84,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/appliance-categories', name: 'appliance-categories', component: RegistryPage, meta: { title: 'Appliance categories', resource: 'appliance-categories', area: 'appliances' } },
   { path: '/appliance-units', name: 'appliance-units', component: RegistryPage, meta: { title: 'Appliance units', resource: 'appliance-units', area: 'appliances' } },
   { path: '/appliance-sales', name: 'appliance-sales', component: ApplianceSalesPage, meta: { title: 'Appliance sales', area: 'appliances' } },
+  { path: '/appliance-repayments', name: 'appliance-repayments', component: ApplianceSalesPage, props: { repayments: true }, meta: { title: 'Appliance repayments', area: 'appliances' } },
   { path: '/appliance-analytics', name: 'appliance-analytics', component: ApplianceAnalyticsPage, meta: { title: 'Appliance analytics', area: 'appliances' } },
   { path: '/appliance-faults', name: 'appliance-faults', component: ApplianceFaultsPage, meta: { title: 'Faults and service', area: 'appliances' } },
   // Old demo pages were replaced by the registry screens above.

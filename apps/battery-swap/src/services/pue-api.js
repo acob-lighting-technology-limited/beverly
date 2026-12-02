@@ -101,6 +101,12 @@ function resourcePath(resource) {
 }
 
 export const pueApi = {
+  async getAppliancePaymentSettings() {
+    return (await request("GET", "/appliance-payment-settings")).settings;
+  },
+  async updateAppliancePaymentSettings(settings) {
+    return (await request("PATCH", "/appliance-payment-settings", settings)).settings;
+  },
   /** resource: sites | swap-stations | bikes | batteries | riders | appliance-types | appliance-units. Resolves { items, total }. */
   async list(resource, params) {
     const data = await request("GET", `${resourcePath(resource)}${query(params)}`);

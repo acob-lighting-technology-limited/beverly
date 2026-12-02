@@ -70,6 +70,7 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/pue/appliances/:resource'), patch('/api/v1/pue/appliances/:resource/:id'),
     post('/api/v1/pue/appliance-sales', { money: true }), post('/api/v1/pue/appliance-sales/:id/payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/end'),
     post('/api/v1/pue/appliance-sales/:id/scheduled-payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/receipt-upload'),
+    patch('/api/v1/pue/appliance-payment-settings'),
     post('/api/v1/pue/appliance-sales/:id/paystack', { money: true }), post('/api/v1/pue/appliance-sales/:id/paystack/verify', { money: true }),
     post('/api/v1/pue/appliance-sales/:id/recovery-cases'), patch('/api/v1/pue/appliance-recovery-cases/:id'), post('/api/v1/pue/appliance-sales/:id/meter-actions'),
     post('/api/v1/pue/appliance-faults'), patch('/api/v1/pue/appliance-faults/:id'),

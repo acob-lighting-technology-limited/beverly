@@ -5,7 +5,7 @@
       <div class="login-head">
         <div class="login-logo-lockup">
           <img
-            :src="theme === 'dark' ? brandLockupDark : brandLockupLight"
+            :src="pueLogo('lockup', theme, palette)"
             alt="Beverly"
             class="login-brand-img"
           />
@@ -129,14 +129,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { theme as sharedTheme } from '../lib/theme.js';
+import { palette, pueLogo, theme as sharedTheme } from '../lib/theme.js';
 import { startSessionKeeper } from '../lib/session.js';
 import { PUE_PORTAL_HEADERS, useBatterySwapAuthStore } from '../stores/auth';
 
 const REMEMBERED_EMAIL_KEY = 'beverly.battery_swap.remembered_email';
 const base = import.meta.env.BASE_URL || '/';
-const brandLockupDark = `${base}brand/beverly-lockup-white.png`;
-const brandLockupLight = `${base}brand/beverly-lockup.png`;
 
 const route = useRoute();
 const router = useRouter();

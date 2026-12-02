@@ -14,7 +14,7 @@
 
       <header class="tbar">
         <div class="br">
-          <img class="bmark" :src="theme === 'dark' ? brandMarkDark : brandMarkLight" alt="" width="30" height="30" @error="onImgError" />
+          <img class="bmark" :src="pueLogo('mark', theme, palette)" alt="" width="30" height="30" @error="onImgError" />
           <span class="br-name">Beverly PUE</span>
           <span class="br-crumb" aria-hidden="true">{{ areaLabel }} <i>/</i> {{ pageTitle }}</span>
         </div>
@@ -22,7 +22,7 @@
       </header>
 
       <nav class="sidebar--battery-swap glass" aria-label="Main">
-        <img class="bmark rail-logo" :src="brandMarkDark" alt="Beverly" @error="onImgError" />
+        <img class="bmark rail-logo" :src="pueLogo('mark', theme, palette)" alt="Beverly" @error="onImgError" />
         <div class="rail-items">
           <router-link
             v-for="(g, n) in groups"
@@ -70,7 +70,7 @@ import { usePueLiveStore } from './stores/pue-live-store.js';
 import { useBatterySwapAuthStore } from './stores/auth';
 import { SESSION_EXPIRED_EVENT } from './services/pue-api.js';
 import { SESSION_REFRESHED_EVENT, startSessionKeeper, stopSessionKeeper } from './lib/session.js';
-import { loadTheme, palette, theme } from './lib/theme.js';
+import { loadTheme, palette, pueLogo, theme } from './lib/theme.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -80,10 +80,6 @@ const auth = useBatterySwapAuthStore();
 // Full-screen routes without the workspace shell: sign-in pages and the PUE Hub.
 const isLoginRoute = computed(() => Boolean(route.meta?.public) || Boolean(route.meta?.standalone) || route.path === '/login' || route.path === '/forgot-password' || route.path === '/reset-password');
 
-// Assets with base path
-const base = import.meta.env.BASE_URL || '/';
-const brandMarkDark = `${base}brand/beverly-mark-light.png`;
-const brandMarkLight = `${base}brand/beverly-mark.png`;
 
 interface Screen { key: string; to: string; label: string }
 interface Group { id: string; label: string; area: 'all' | 'battery' | 'appliances'; icon: string[]; screens: Screen[] }
@@ -121,7 +117,7 @@ const GROUPS: Group[] = [
     { key: 'appliance-categories', to: '/appliance-categories', label: 'Categories' },
     { key: 'appliance-units', to: '/appliance-units', label: 'Units' }
   ] },
-  { id: 'appliance-sales', label: 'Sales', area: 'appliances', icon: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'], screens: [{ key: 'appliance-sales', to: '/appliance-sales', label: 'Sales' }] },
+  { id: 'appliance-sales', label: 'Sales', area: 'appliances', icon: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'], screens: [{ key: 'appliance-sales', to: '/appliance-sales', label: 'Sales' }, { key: 'appliance-repayments', to: '/appliance-repayments', label: 'Repayments' }] },
   { id: 'service', label: 'Service', area: 'appliances', icon: ['M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', 'M12 9v4', 'M12 17h.01'], screens: [{ key: 'appliance-faults', to: '/appliance-faults', label: 'Faults' }] }
 ];
 
@@ -271,6 +267,17 @@ html, body, #app {
 .subnav.on { display: flex; }
 .subnav a { position: relative; z-index: 1; flex: 1 0 auto; display: grid; place-items: center; height: 36px; padding: 0 16px; border-radius: 99px; color: var(--acob-soft); text-decoration: none; font-size: 13px; font-weight: 600; white-space: nowrap; transition: color .2s ease; }
 .subnav a.on { color: var(--on-gel); }
+.sidebar--battery-swap, .subnav {
+  --pue-nav-hover: color-mix(in srgb, var(--acob-text) 12%, var(--acob-menu-bg));
+}
+.rail-item:not(.on):is(:hover, :focus-visible), .subnav a:not(.on):is(:hover, :focus-visible) {
+  background: var(--pue-nav-hover);
+  color: var(--acob-text);
+}
+.rail-item:focus-visible, .subnav a:focus-visible {
+  outline: 2px solid var(--acob-focus);
+  outline-offset: -2px;
+}
 .lens {
   position: absolute; z-index: 0; left: 0; top: 4px; bottom: 4px; width: 0; border-radius: 99px; pointer-events: none;
   background: var(--gel-mid);
@@ -289,10 +296,15 @@ html, body, #app {
   .rail-logo { display: block; width: 36px; height: 36px; margin: 2px auto 6px; }
   .rail-items { flex-direction: column; flex: 0 0 auto; overflow: visible; }
   .rail-item { flex: none; width: 48px; height: 48px; margin: 0 auto; border-radius: 50%; transition: background .2s ease, color .2s ease, box-shadow .25s ease, transform .4s cubic-bezier(.16, 1, .3, 1); }
-  .rail-item:hover { background: var(--lg-fill-strong); color: var(--acob-text); transform: scale(1.1); }
+  .rail-item:not(.on):hover { transform: scale(1.1); }
   .rail-item.on, .rail-item.on:hover { color: var(--on-gel); transform: none; }
   .rail-label { position: absolute; left: calc(100% + 16px); top: 50%; z-index: 50; transform: translate(-6px, -50%); padding: 7px 12px; border-radius: 99px; white-space: nowrap; font-size: 12px; color: var(--acob-text); background: var(--lg-fill-strong); border: 1px solid var(--lg-border); box-shadow: var(--lg-shadow); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); opacity: 0; pointer-events: none; transition: opacity .15s ease, transform .2s ease; }
-  .rail-item:hover .rail-label, .rail-item:focus-visible .rail-label { opacity: 1; transform: translate(0, -50%); }
+  .rail-item:hover .rail-label, .rail-item:focus-visible .rail-label {
+    background: var(--acob-menu-bg);
+    color: var(--acob-text);
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
   .rbadge { top: -4px; right: -4px; }
   .tbar { grid-column: 2; grid-row: 1; padding: 10px 24px 6px 18px; }
   .subnav { grid-column: 2; grid-row: 3; justify-self: start; max-width: calc(100% - 42px); margin: 2px 24px 8px 18px; }
@@ -301,5 +313,6 @@ html, body, #app {
 @media (min-width: 900px) { .br-crumb { display: inline; } }
 @media (prefers-reduced-motion: reduce) {
   .rail-item, .rail-label, .lens, .subnav a { transition: none; }
+  .rail-item:not(.on):hover { transform: none; }
 }
 </style>

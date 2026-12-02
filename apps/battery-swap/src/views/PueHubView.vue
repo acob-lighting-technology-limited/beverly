@@ -2,7 +2,7 @@
   <div class="pue-hub" data-testid="pue-hub">
     <header class="pue-hub-bar">
       <a :href="portalUrls.landing" class="pue-hub-brand" title="Beverly">
-        <img :src="theme === 'dark' ? brandLockupDark : brandLockupLight" alt="Beverly" class="pue-hub-lockup" @error="hideImage" />
+        <img :src="pueLogo('lockup', theme, palette)" alt="Beverly" class="pue-hub-lockup" @error="hideImage" />
       </a>
       <AccountMenu />
     </header>
@@ -59,7 +59,7 @@
  */
 import { useRouter } from 'vue-router';
 import AccountMenu from '../shell/AccountMenu.vue';
-import { theme } from '../lib/theme.js';
+import { palette, pueLogo, theme } from '../lib/theme.js';
 
 interface Workspace {
   key: string;
@@ -73,9 +73,6 @@ interface Workspace {
 
 const router = useRouter();
 
-const base = import.meta.env.BASE_URL || '/';
-const brandLockupDark = `${base}brand/beverly-lockup-white.png`;
-const brandLockupLight = `${base}brand/beverly-lockup.png`;
 const portalUrls = {
   landing: import.meta.env.DEV ? 'http://localhost:5176/' : '/wallet/',
 };

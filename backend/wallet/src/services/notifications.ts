@@ -314,6 +314,25 @@ export function notifyTokenPurchased(customerId: string, opts: {
     });
 }
 
+export function notifyDirectCreditPurchased(customerId: string, opts: {
+    purchaseOrderId: string; meterId: string; amountMinor: number;
+}): Promise<void> {
+    const amount = `₦${(opts.amountMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+    return sendNotification(customerId, {
+        type: 'token_purchased',
+        title: 'Meter credit processed',
+        body: `SparkMeter processed your ${amount} credit for meter ${opts.meterId}. View the receipt for details.`,
+        metadata: {
+            purchaseOrderId: opts.purchaseOrderId,
+            meterId: opts.meterId,
+            amountMinor: opts.amountMinor,
+            vendingStrategy: 'direct_credit',
+            path: '/receipts',
+        },
+        dedupeKey: `direct-credit.purchase.${opts.purchaseOrderId}`,
+    });
+}
+
 export function notifyWalletFunded(customerId: string, opts: {
     amountMinor: number; reference: string;
 }): Promise<void> {

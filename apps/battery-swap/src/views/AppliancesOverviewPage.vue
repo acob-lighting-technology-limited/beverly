@@ -18,7 +18,7 @@
 
     <!-- One solid board: what is owed leads, the stock is one bar, the rest are two lines -->
     <div class="board surface" aria-label="Appliance numbers">
-      <router-link to="/appliance-sales" class="board-lead" data-testid="stat-owed">
+      <router-link to="/appliance-repayments" class="board-lead" data-testid="stat-owed">
         <span class="board-label">Still owed</span>
         <span class="board-owed">
           <span v-if="loading && !a" class="reg-skeleton" aria-hidden="true" />
