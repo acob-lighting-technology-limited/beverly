@@ -3,14 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../db/supabase.js', () => ({ adminClient: {} }));
 
 import {
-    faultUpdateSchema, mapDbError, paymentSchema, requireIdempotencyKey, sellSchema, withBalance,
+    faultUpdateSchema, mapDbError, paymentSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
 } from '../pue-appliances.js';
 
 const ids = { applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
 
 describe('sellSchema', () => {
     it('takes an instalment sale with a deposit', () => {
-        expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 10_000_000 })).toMatchObject({ depositMethod: 'cash' });
+        expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 9_000_000, termMonths: 18, firstDueOn: '2027-01-01' })).toMatchObject({ depositMethod: 'cash', termMonths: 18 });
+    });
+    it('requires a supported fixed term and exactly ten percent down', () => {
+        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_800, termMonths: 18, firstDueOn: '2027-01-01' })).not.toThrow();
+        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_000, termMonths: 18, firstDueOn: '2027-01-01' })).toThrow();
+        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_800, termMonths: 12, firstDueOn: '2027-01-01' })).toThrow();
     });
     it('refuses a deposit above the price', () => {
         expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 100, depositMinor: 101 })).toThrow();
@@ -24,6 +29,14 @@ describe('sellSchema', () => {
         expect(() => sellSchema.parse({ ...ids, saleType: 'full', totalMinor: 0 })).toThrow();
         expect(() => sellSchema.parse({ ...ids, saleType: 'full', totalMinor: 10.5 })).toThrow();
         expect(() => sellSchema.parse({ ...ids, saleType: 'full', totalMinor: 10, status: 'completed' })).toThrow();
+    });
+});
+
+describe('scheduledPaymentSchema', () => {
+    it('settles one or more selected months and accepts receipt evidence', () => {
+        const month = '33333333-3333-4333-8333-333333333333';
+        expect(scheduledPaymentSchema.parse({ instalmentIds: [month], method: 'transfer', reference: 'BANK-1', receiptPath: 'sale/receipt.pdf' })).toMatchObject({ instalmentIds: [month] });
+        expect(() => scheduledPaymentSchema.parse({ instalmentIds: [], method: 'cash' })).toThrow();
     });
 });
 

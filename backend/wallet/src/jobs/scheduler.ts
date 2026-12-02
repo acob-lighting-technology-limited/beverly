@@ -22,6 +22,7 @@ import {
     PAYMENT_STATUS,
 } from '../services/payment-status.js';
 import { fulfillSuccessfulPaystackTransaction, markUnsuccessfulPaystackTransaction } from '../services/payment-transactions.js';
+import { processApplianceOverdues } from '../services/pue-appliance-overdue.js';
 
 export async function sweepApprovedFundingCredits(): Promise<{
     checked: number;
@@ -590,6 +591,11 @@ export async function processRefundExpiry(): Promise<void> {
         .eq('status', 'pending');
     if (error) throw error;
     console.warn(`[JOB:refund-expiry] expired ${ids.length} refund requests pending >7 days`);
+}
+
+export async function sweepApplianceOverdues(): Promise<void> {
+    const result = await processApplianceOverdues();
+    if (result.checked) console.info(`[JOB:appliance-overdue] checked=${result.checked} cases=${result.cases} meter_requests=${result.meterRequests}`);
 }
 
 // ── Scheduler init ─────────────────────────────────────────────────────────────

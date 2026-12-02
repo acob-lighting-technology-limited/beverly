@@ -121,9 +121,20 @@ RESOURCES["appliance-types"] = {
   ],
   fields: [
     { key: "name", row: "name", label: "Name", type: "text", required: true, help: "For example Chest freezer 200L." },
-    { key: "category", row: "category", label: "Category", type: "select", options: [["fridge", "Fridge"], ["freezer", "Freezer"], ["grinder", "Grinder"], ["other", "Other"]], default: "other" },
+    { key: "category", row: "category", label: "Category", type: "select", lookup: "appliance-categories", required: true, default: "other", help: "Add more choices under Appliance categories." },
     { key: "defaultPriceMinor", row: "default_price_minor", label: "Standard price (₦)", type: "naira", help: "For example 900,000. Leave empty if the price varies." },
     { key: "notes", row: "notes", label: "Notes", type: "text" }
+  ]
+};
+
+RESOURCES["appliance-categories"] = {
+  title: "Appliance categories",
+  singular: "appliance category",
+  blurb: "Manage the category choices used by the appliance catalogue, such as fridge, freezer or grinder.",
+  columns: [{ key: "name", label: "Category" }, { key: "key", label: "Key" }, { key: "active", label: "Active", map: { true: "Yes", false: "No" } }],
+  fields: [
+    { key: "name", row: "name", label: "Category name", type: "text", required: true, help: "For example Solar refrigerator." },
+    { key: "key", row: "key", label: "Key", type: "text", required: true, help: "Lowercase letters, numbers and hyphens, for example solar-fridge." }
   ]
 };
 
@@ -158,6 +169,7 @@ export function recordLabel(resource, record) {
     case "batteries": return record.battery_number;
     case "riders": return `${record.full_name} (${record.phone})`;
     case "appliance-types": return record.name;
+    case "appliance-categories": return record.name;
     case "appliance-units": return `${record.serial_number}${record.pue_appliance_types?.name ? ` · ${record.pue_appliance_types.name}` : ""}`;
     default: return record.id;
   }

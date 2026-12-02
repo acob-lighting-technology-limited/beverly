@@ -22,6 +22,7 @@ export const usePueRegistryStore = defineStore("pue-registry", {
     sales: emptyList(),
     salesLoading: false,
     salesError: null
+    ,stockSummary: null
   }),
 
   getters: {
@@ -38,11 +39,11 @@ export const usePueRegistryStore = defineStore("pue-registry", {
   },
 
   actions: {
-    async load(resource, { page = 1, q = "" } = {}) {
+    async load(resource, { page = 1, q = "", status = "", typeId = "", category = "" } = {}) {
       this.loading[resource] = true;
       this.errors[resource] = null;
       try {
-        this.lists[resource] = await pueApi.list(resource, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, q });
+        this.lists[resource] = await pueApi.list(resource, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, q, status, typeId, category });
       } catch (error) {
         this.lists[resource] = emptyList();
         this.errors[resource] = error.message;
@@ -67,6 +68,16 @@ export const usePueRegistryStore = defineStore("pue-registry", {
       // Refresh the dropdown copy so new records appear in forms straight away.
       if (this.options[resource]) await this.loadOptions(resource);
       return record;
+    },
+
+    async importRows(resource, rows) {
+      const result = await pueApi.importRows(resource, rows);
+      if (this.options[resource]) await this.loadOptions(resource);
+      return result;
+    },
+    async loadStockSummary() {
+      try { this.stockSummary = await pueApi.getApplianceStockSummary(); }
+      catch { this.stockSummary = null; }
     },
 
     async loadSales({ page = 1, status = "" } = {}) {

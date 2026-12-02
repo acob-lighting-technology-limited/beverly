@@ -1,0 +1,87 @@
+import { adminClient } from '../db/supabase.js';
+import { env } from '../config/env.js';
+import { initializeTransaction, verifiedPrincipalAmount, verifyTransaction, type VerifyResult } from '../adapters/paystack.js';
+import { logAction } from './audit.js';
+import { mapDbError, PueApplianceError } from './pue-appliances.js';
+
+export const PUE_APPLIANCE_REFERENCE_PREFIX = 'pue-appliance-';
+type ApplyResult = { status: 'ignored' | 'fulfilled' | 'already_fulfilled' | 'blocked' | 'failed'; reason?: string };
+
+const referenceFor = (saleId: string, attempt: number) => `${PUE_APPLIANCE_REFERENCE_PREFIX}${saleId.replace(/-/g, '')}-${attempt}`;
+
+export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string) {
+    if (!env.PAYSTACK_PAYMENTS_ENABLED || !env.PAYSTACK_SECRET_KEY) throw new PueApplianceError('online_payments_disabled', 'Online payments are not enabled for this deployment.', 503);
+    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,customers(email)').eq('id', saleId);
+    if (customerId) query.eq('customer_id', customerId);
+    const { data: sale, error } = await query.maybeSingle();
+    if (error) throw mapDbError(error); if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
+    if (sale.status !== 'active') throw new PueApplianceError('sale_not_active', 'That sale is not active.', 409);
+    if (customerId) {
+        if (!sale.meter_id) throw new PueApplianceError('sale_not_found', 'No active appliance plan is linked to your meter.', 404);
+        const { data: link, error: linkError } = await adminClient.from('customer_meters').select('meter_id')
+            .eq('customer_id', customerId).eq('meter_id', sale.meter_id).eq('status', 'approved').maybeSingle();
+        if (linkError) throw mapDbError(linkError);
+        if (!link) throw new PueApplianceError('sale_not_found', 'No active appliance plan is linked to your meter.', 404);
+    }
+    const { data: rows, error: rowError } = await adminClient.from('pue_appliance_instalments').select('id,amount_minor,paid_minor,status').eq('sale_id', saleId).in('id', instalmentIds);
+    if (rowError) throw mapDbError(rowError);
+    if (!rows || rows.length !== instalmentIds.length || rows.some((row) => row.status !== 'scheduled')) throw new PueApplianceError('invalid_instalments', 'Choose unpaid months from this payment plan.', 409);
+    const amountMinor = rows.reduce((sum, row) => sum + Number(row.amount_minor) - Number(row.paid_minor), 0);
+    const { data: attempts, error: attemptsError } = await adminClient.from('pue_appliance_paystack_attempts').select('reference,status,authorization_url,instalment_ids').eq('sale_id', saleId).order('created_at', { ascending: false });
+    if (attemptsError) throw mapDbError(attemptsError);
+    const same = (attempts ?? []).find((attempt) => attempt.status === 'initialized' && attempt.authorization_url && JSON.stringify([...attempt.instalment_ids].sort()) === JSON.stringify([...instalmentIds].sort()));
+    if (same) return { reference: same.reference, authorizationUrl: same.authorization_url, amountMinor, reused: true };
+    if (attempts?.some((attempt) => attempt.status === 'initialized' || attempt.status === 'needs_review')) {
+        throw new PueApplianceError('checkout_pending', 'Check the previous Paystack payment before starting another checkout.', 409);
+    }
+    const email = (sale.customers as unknown as { email?: string | null } | null)?.email || env.PUE_PAYSTACK_FALLBACK_EMAIL;
+    if (!email) throw new PueApplianceError('customer_email_needed', 'Paystack needs an email on the customer account.', 422);
+    const reference = referenceFor(saleId, (attempts?.length ?? 0) + 1);
+    const { error: insertError } = await adminClient.from('pue_appliance_paystack_attempts').insert({ reference, sale_id: saleId, instalment_ids: instalmentIds, amount_minor: amountMinor, created_by: actorId });
+    if (insertError) throw mapDbError(insertError);
+    try {
+        const callback = new URL(customerId ? 'appliance-payments' : 'appliance-sales', (customerId ? env.CUSTOMER_APP_URL : env.PUE_PORTAL_URL).replace(/\/+$/, '') + '/');
+        if (customerId) callback.searchParams.set('sale', saleId);
+        const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata: { purpose: 'pue_appliance_instalment', saleId, instalmentIds } });
+        await adminClient.from('pue_appliance_paystack_attempts').update({ authorization_url: init.authorization_url }).eq('reference', reference);
+        return { reference, authorizationUrl: init.authorization_url, amountMinor, reused: false };
+    } catch {
+        throw new PueApplianceError('paystack_unavailable', 'Paystack could not start the payment.', 503);
+    }
+}
+
+export async function applyVerifiedAppliancePaystack(reference: string, verified: VerifyResult): Promise<ApplyResult> {
+    const { data: attempt, error } = await adminClient.from('pue_appliance_paystack_attempts').select('*').eq('reference', reference).maybeSingle();
+    if (error) throw error; if (!attempt) return { status: 'ignored', reason: 'no_pue_appliance_attempt' };
+    if (attempt.status === 'succeeded') return { status: 'already_fulfilled' };
+    if (verified.reference !== reference) return { status: 'blocked', reason: 'reference_mismatch' };
+    if (verified.status !== 'success') {
+        if (verified.status === 'failed' || verified.status === 'abandoned') await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'failed', review_reason: `verify_status=${verified.status}` }).eq('reference', reference).eq('status', 'initialized');
+        return { status: verified.status === 'failed' || verified.status === 'abandoned' ? 'failed' : 'ignored', reason: `verify_status=${verified.status}` };
+    }
+    const principal = verifiedPrincipalAmount(verified);
+    if (principal !== Number(attempt.amount_minor) || verified.currency !== 'NGN') {
+        await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: 'amount_or_currency_mismatch' }).eq('reference', reference);
+        return { status: 'blocked', reason: 'amount_or_currency_mismatch' };
+    }
+    const { error: rpcError } = await adminClient.rpc('pue_record_scheduled_appliance_payment', { p_sale_id: attempt.sale_id, p_instalment_ids: attempt.instalment_ids, p_method: 'paystack', p_reference: reference, p_receipt_path: null, p_note: 'Paystack online payment', p_key: `paystack:${reference}`, p_actor: null });
+    if (rpcError) {
+        if (rpcError.code !== 'P0002') throw rpcError;
+        await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: String(rpcError.message) }).eq('reference', reference).neq('status', 'succeeded');
+        return { status: 'blocked', reason: 'repayment_requires_review' };
+    }
+    await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'succeeded', review_reason: null }).eq('reference', reference);
+    await logAction({ actorUserId: 'system', actorType: 'system', action: 'pue.appliance_paystack.paid', targetType: 'pue_appliance_sale', targetId: attempt.sale_id, metadata: { reference, amountMinor: principal } }).catch(() => undefined);
+    return { status: 'fulfilled' };
+}
+
+export async function verifyAppliancePaystack(saleId: string) {
+    const { data, error } = await adminClient.from('pue_appliance_paystack_attempts').select('reference').eq('sale_id', saleId).eq('status', 'initialized');
+    if (error) throw mapDbError(error);
+    const results = [];
+    for (const row of data ?? []) {
+        try { results.push({ reference: row.reference, ...(await applyVerifiedAppliancePaystack(row.reference, await verifyTransaction(row.reference))) }); }
+        catch { results.push({ reference: row.reference, status: 'ignored', reason: 'paystack_unreachable' }); }
+    }
+    return { results };
+}

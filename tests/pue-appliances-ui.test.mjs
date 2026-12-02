@@ -68,7 +68,7 @@ test("catalogue price is typed in naira and sent as kobo", () => {
   const config = RESOURCES["appliance-types"];
   const body = formToBody(config, { name: "Chest freezer", category: "freezer", defaultPriceMinor: "900,000", notes: "" }, { editing: false });
   assert.equal(body.defaultPriceMinor, 90000000);
-  assert.deepEqual(validateForm(config, { name: "Chest freezer", defaultPriceMinor: "nine hundred" }).length, 1);
+  assert.deepEqual(validateForm(config, { name: "Chest freezer", category: "freezer", defaultPriceMinor: "nine hundred" }).length, 1);
   assert.equal(initialForm(config, { name: "x", default_price_minor: 90000000 }).defaultPriceMinor, "900000");
   assert.equal(initialForm(config, null).defaultPriceMinor, "");
 });

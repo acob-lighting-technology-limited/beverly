@@ -19,6 +19,10 @@
           <option value="cancelled">Cancelled</option>
         </select>
       </label>
+      <select v-model="typeFilter" class="reg-input" aria-label="Filter by appliance" data-testid="asale-type-filter" @change="page = 1; reload()">
+        <option value="">All appliances</option><option v-for="option in registry.optionList('appliance-types')" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+      <label class="reg-help"><input v-model="overdueOnly" type="checkbox" data-testid="asale-overdue-filter" @change="page = 1; reload()" /> Overdue only</label>
       <span class="reg-count" aria-live="polite">{{ store.sales.total }} {{ store.sales.total === 1 ? 'sale' : 'sales' }}</span>
     </div>
 
@@ -33,11 +37,11 @@
         <thead>
           <tr>
             <th scope="col">Customer</th><th scope="col">Appliance</th><th scope="col">Price</th><th scope="col">Paid</th>
-            <th scope="col">Balance</th><th scope="col">Status</th><th scope="col"><span class="reg-sr">Actions</span></th>
+            <th scope="col">Balance</th><th scope="col">Next payment</th><th scope="col">Status</th><th scope="col"><span class="reg-sr">Actions</span></th>
           </tr>
         </thead>
         <tbody v-if="store.salesLoading">
-          <tr v-for="n in 5" :key="n" aria-hidden="true"><td v-for="c in 7" :key="c"><span class="reg-skeleton" /></td></tr>
+          <tr v-for="n in 5" :key="n" aria-hidden="true"><td v-for="c in 8" :key="c"><span class="reg-skeleton" /></td></tr>
         </tbody>
         <tbody v-else-if="store.sales.items.length">
           <tr v-for="sale in store.sales.items" :key="sale.id" :data-testid="`asale-row-${sale.id}`">
@@ -46,6 +50,7 @@
             <td>{{ nairaFromMinor(sale.total_minor) }}</td>
             <td>{{ nairaFromMinor(sale.paidMinor) }}</td>
             <td><strong>{{ nairaFromMinor(sale.balanceMinor) }}</strong></td>
+            <td><span v-if="nextInstalment(sale)" :class="{ 'app-overdue': isOverdue(nextInstalment(sale)) }">{{ formatDue(nextInstalment(sale)) }}</span><span v-else>—</span></td>
             <td><span :class="['reg-badge', `reg-badge--${sale.status}`]">{{ sale.status }}</span></td>
             <td class="reg-actions">
               <button type="button" class="reg-btn" :data-testid="`asale-view-${sale.id}`" @click="openDetail(sale.id)">Details</button>
@@ -87,11 +92,10 @@
           </ul>
           <p v-else-if="customerQuery.trim().length >= 2 && !store.customers.length && !sell.customer && !store.customersError" class="reg-help">No Beverly customer matches. Appliance customers must already exist in the Beverly CRM.</p>
           <p v-if="sell.customer" class="app-chosen" data-testid="asale-customer-chosen">
-            {{ sell.customer.full_name }} · {{ sell.customer.phone ?? 'no phone' }}
+            <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
             <button type="button" class="swap-link" @click="clearCustomer">Change</button>
           </p>
         </div>
-
         <div v-if="sell.customer" class="reg-field">
           <label class="reg-label" for="asale-meter">Meter (optional)</label>
           <select id="asale-meter" v-model="sell.meterId" class="reg-input" data-testid="asale-meter">
@@ -121,10 +125,17 @@
           <input id="asale-total" v-model="sell.total" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-total" />
         </div>
         <div class="reg-field">
-          <label class="reg-label" for="asale-deposit">{{ sell.saleType === 'full' ? 'Paid now (₦)' : 'Deposit (₦)' }}</label>
-          <input id="asale-deposit" v-model="sell.deposit" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-deposit" />
-          <p class="reg-help">{{ sell.saleType === 'full' ? 'Enter the whole price if the customer has paid, or leave empty.' : 'Money handed over today. Leave empty for none.' }}</p>
+          <label class="reg-label" for="asale-deposit">{{ sell.saleType === 'full' ? 'Paid now (₦)' : 'Initial deposit — 10% (₦)' }}</label>
+          <input id="asale-deposit" v-model="sell.deposit" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-deposit" :readonly="sell.saleType === 'instalment'" />
+          <p class="reg-help">{{ sell.saleType === 'full' ? 'Enter the whole price if the customer has paid, or leave empty.' : 'Calculated automatically from the contract price.' }}</p>
         </div>
+        <template v-if="sell.saleType === 'instalment'">
+          <div class="reg-field"><label class="reg-label" for="asale-term">Payment term</label><select id="asale-term" v-model.number="sell.termMonths" class="reg-input" data-testid="asale-term"><option :value="13">13 months</option><option :value="18">18 months</option><option :value="24">24 months</option></select></div>
+          <div class="reg-field"><label class="reg-label" for="asale-first-due">First repayment date</label><input id="asale-first-due" v-model="sell.firstDueOn" type="date" class="reg-input" data-testid="asale-first-due" /></div>
+          <div class="app-plan" data-testid="asale-plan-preview"><strong>{{ sell.termMonths }} fixed repayments</strong><span>{{ nairaFromMinor(planPreview.monthlyMinor) }} per month</span><small>Final month: {{ nairaFromMinor(planPreview.finalMinor) }} · Remaining after deposit: {{ nairaFromMinor(planPreview.remainingMinor) }}</small></div>
+          <div class="reg-field"><label class="reg-label" for="asale-overdue-action">If a payment becomes overdue</label><select id="asale-overdue-action" v-model="sell.overdueAction" class="reg-input" data-testid="asale-overdue-action"><option value="manual">Manual review</option><option value="notify">Notify and open recovery review</option><option value="disconnect" :disabled="!sell.meterId || !isSuperAdmin">Request meter disconnect after grace period</option></select><p class="reg-help">Only a super admin can enable disconnect requests. Automation never claims the meter changed without provider confirmation.</p></div>
+          <div class="reg-field"><label class="reg-label" for="asale-grace">Grace period (days)</label><input id="asale-grace" v-model.number="sell.graceDays" type="number" min="0" max="60" class="reg-input" data-testid="asale-grace" /></div>
+        </template>
         <div v-if="sell.deposit !== ''" class="reg-field">
           <label class="reg-label" for="asale-method">Paid by</label>
           <select id="asale-method" v-model="sell.depositMethod" class="reg-input" data-testid="asale-method">
@@ -144,17 +155,22 @@
     <div v-if="mode === 'pay'" class="reg-overlay" @click.self="close" @keydown.esc="close">
       <form class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="apay-title" data-testid="asale-pay-form" novalidate @submit.prevent="submitPay">
         <h2 id="apay-title" class="reg-dialog-title">Record a payment</h2>
-        <p class="reg-help">Balance owed: <strong>{{ nairaFromMinor(pay.balanceMinor) }}</strong>. Only record money you have actually received.</p>
-        <div class="reg-field">
-          <label class="reg-label" for="apay-amount">Amount received (₦) <span class="reg-req" aria-hidden="true">*</span></label>
-          <input id="apay-amount" v-model="pay.amount" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="apay-amount" />
-        </div>
+        <template v-if="pay.scheduled">
+        <p class="reg-help">Select the exact months being paid. Paying early settles those months without changing the agreed contract price.</p>
+        <div class="app-instalments" data-testid="apay-instalments"><label v-for="item in pay.instalments" :key="item.id" :class="['app-instalment', { 'is-overdue': isOverdue(item) }]"><input v-model="pay.instalmentIds" type="checkbox" :value="item.id" /><span>Month {{ item.instalment_number }}<small>Due {{ new Date(`${item.due_on}T00:00:00`).toLocaleDateString('en-GB') }}</small></span><strong>{{ nairaFromMinor(item.amount_minor - item.paid_minor) }}</strong></label></div>
+        <p class="app-payment-total">Amount received: <strong>{{ nairaFromMinor(selectedPaymentMinor) }}</strong></p>
+        <button type="button" class="reg-btn reg-btn--primary" :disabled="!pay.instalmentIds.length || saving" data-testid="apay-paystack" @click="startPaystack">Pay selected months with Paystack</button>
+        <p v-if="pay.checkout" class="reg-help">Paystack checkout opened in a new tab. <button type="button" class="swap-link" data-testid="apay-paystack-verify" @click="verifyPaystack">Check payment now</button></p>
+        </template>
+        <div v-else class="reg-field"><label for="apay-amount">Amount received (₦)</label><input id="apay-amount" v-model="pay.amount" class="reg-input" inputmode="decimal" data-testid="apay-amount" /></div>
         <div class="reg-field">
           <label class="reg-label" for="apay-method">Paid by</label>
           <select id="apay-method" v-model="pay.method" class="reg-input" data-testid="apay-method">
             <option v-for="[value, label] in METHODS" :key="value" :value="value">{{ label }}</option>
           </select>
         </div>
+        <div class="reg-field"><label class="reg-label" for="apay-receipt">Payment receipt</label><input id="apay-receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="reg-input" data-testid="apay-receipt" @change="pay.receipt = $event.target.files?.[0] ?? null" /><p class="reg-help">JPG, PNG, WebP or PDF, up to 5 MB.</p></div>
+        <div class="reg-field"><label class="reg-label" for="apay-note">Note</label><input id="apay-note" v-model="pay.note" class="reg-input" maxlength="300" data-testid="apay-note" /></div>
         <div class="reg-field">
           <label class="reg-label" for="apay-ref">Reference</label>
           <input id="apay-ref" v-model="pay.reference" class="reg-input" autocomplete="off" placeholder="Transfer or receipt number" data-testid="apay-ref" />
@@ -174,6 +190,7 @@
         <p v-if="detailError" class="reg-problems" role="alert">{{ detailError }}</p>
         <template v-else-if="detail">
           <p class="reg-help">{{ detail.customers?.full_name }} · {{ detail.pue_appliances?.pue_appliance_types?.name }} ({{ detail.pue_appliances?.serial_number }})</p>
+          <section class="app-customer-bio" data-testid="asale-customer-bio"><h3 class="live-sub">Customer account</h3><dl><div><dt>Name</dt><dd>{{ detail.customers?.full_name ?? '—' }}</dd></div><div><dt>Phone</dt><dd>{{ detail.customers?.phone ?? '—' }}</dd></div><div><dt>Email</dt><dd>{{ detail.customers?.email ?? '—' }}</dd></div><div><dt>Meter</dt><dd>{{ detail.meter_id ?? '—' }}</dd></div><div><dt>All account meters</dt><dd>{{ detail.customers?.customer_meters?.map((m) => m.meter_id).join(', ') || '—' }}</dd></div><div><dt>Account status</dt><dd>{{ detail.customers?.status ?? '—' }}</dd></div></dl></section>
           <dl class="live-metrics">
             <div><dt>Price</dt><dd>{{ nairaFromMinor(detail.total_minor) }}</dd></div>
             <div><dt>Paid</dt><dd>{{ nairaFromMinor(detail.paidMinor) }}</dd></div>
@@ -182,9 +199,29 @@
           </dl>
           <h3 class="live-sub">Payments</h3>
           <ul v-if="detail.payments.length" class="swap-receipt" data-testid="asale-payments">
-            <li v-for="p in detail.payments" :key="p.id">{{ nairaFromMinor(p.amount_minor) }} by {{ p.method }}{{ p.reference ? ` (${p.reference})` : '' }} · {{ new Date(p.created_at).toLocaleDateString() }}</li>
+            <li v-for="p in detail.payments" :key="p.id">{{ nairaFromMinor(p.amount_minor) }} by {{ p.method }}{{ p.reference ? ` (${p.reference})` : '' }} · {{ new Date(p.created_at).toLocaleDateString() }} <a v-if="p.receiptUrl" :href="p.receiptUrl" target="_blank" rel="noopener">View receipt</a></li>
           </ul>
           <p v-else class="reg-help">No payments recorded yet.</p>
+
+          <template v-if="detail.sale_type === 'instalment'">
+            <h3 class="live-sub">Repayment schedule</h3>
+            <div class="app-schedule" data-testid="asale-schedule"><div v-for="item in sortedInstalments(detail)" :key="item.id" :class="['app-schedule-row', item.status, { overdue: isOverdue(item) }]"><span>Month {{ item.instalment_number }}</span><span>{{ new Date(`${item.due_on}T00:00:00`).toLocaleDateString('en-GB') }}</span><strong>{{ nairaFromMinor(item.amount_minor) }}</strong><span>{{ item.status === 'paid' ? 'Paid' : isOverdue(item) ? 'Overdue' : 'Upcoming' }}</span></div></div>
+          </template>
+
+          <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
+            <h3 class="live-sub">Overdue and recovery</h3>
+            <select v-model="recovery.caseType" class="reg-input" data-testid="recovery-type"><option value="overdue">Overdue follow-up</option><option value="cancellation">Cancellation review</option><option value="repossession">Repossession case</option></select>
+            <input v-model="recovery.reason" class="reg-input" placeholder="Reason and customer contact notes" data-testid="recovery-reason" />
+            <div class="reg-dialog-actions"><button type="button" class="reg-btn" data-testid="recovery-open" @click="openRecovery">Open recovery case</button></div>
+            <ul v-if="detail.pue_appliance_recovery_cases?.length" class="swap-receipt"><li v-for="item in detail.pue_appliance_recovery_cases" :key="item.id">{{ item.case_type }} · {{ item.status }} — {{ item.reason }}</li></ul>
+          </div>
+
+          <div v-if="isSuperAdmin && detail.status === 'active' && detail.meter_id" class="swap-cancel">
+            <h3 class="live-sub">Meter control</h3><p class="reg-help">The request stays pending until a configured meter provider confirms the physical relay state.</p>
+            <select v-model="meterAction.action" class="reg-input" data-testid="meter-action"><option value="disconnect">Request disconnect</option><option value="reconnect">Request reconnect</option></select>
+            <input v-model="meterAction.reason" class="reg-input" placeholder="Reason" data-testid="meter-action-reason" />
+            <button type="button" class="reg-btn" data-testid="meter-action-save" @click="submitMeterAction">Create provider request</button>
+          </div>
 
           <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
             <label class="reg-label" for="aend-outcome">End this sale</label>
@@ -206,7 +243,7 @@
 
 <script setup>
 /** Appliance sales: who bought which unit, what they have paid, what they owe. Server data only. */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { usePueAppliancesStore } from "../stores/pue-appliances-store.js";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
@@ -218,9 +255,12 @@ const registry = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
 const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
 const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const isSuperAdmin = computed(() => auth.user?.role === "super-admin");
 const METHODS = [["cash", "Cash"], ["transfer", "Bank transfer"], ["pos", "POS"]];
 
 const statusFilter = ref("");
+const typeFilter = ref("");
+const overdueOnly = ref(false);
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(store.sales.total / 25)));
 const mode = ref(null);
@@ -230,17 +270,31 @@ const toast = ref("");
 const customerQuery = ref("");
 const detail = ref(null);
 const detailError = ref("");
-const sell = reactive({ customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", depositMethod: "cash" });
-const pay = reactive({ id: "", balanceMinor: 0, amount: "", method: "cash", reference: "", key: "" });
+const sell = reactive({ customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
+const pay = reactive({ id: "", balanceMinor: 0, instalments: [], instalmentIds: [], method: "cash", reference: "", receipt: null, note: "", key: "", checkout: null });
 const end = reactive({ id: "", outcome: "repossessed", reason: "" });
+const recovery = reactive({ caseType: "overdue", reason: "" });
+const meterAction = reactive({ action: "disconnect", reason: "" });
 let toastTimer = null;
 let searchTimer = null;
 
 const unitChoices = computed(() =>
   (registry.options["appliance-units"] ?? []).filter((u) => u.status === "in_stock").map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) }))
 );
+const planPreview = computed(() => {
+  const total = minorFromNaira(sell.total) ?? 0;
+  const deposit = Math.round(total * 0.1);
+  const remaining = Math.max(0, total - deposit);
+  const monthly = sell.termMonths ? Math.floor(remaining / sell.termMonths) : 0;
+  return { remainingMinor: remaining, monthlyMinor: monthly, finalMinor: sell.termMonths ? remaining - monthly * (sell.termMonths - 1) : 0 };
+});
+const selectedPaymentMinor = computed(() => pay.instalments.filter((item) => pay.instalmentIds.includes(item.id)).reduce((sum, item) => sum + Number(item.amount_minor) - Number(item.paid_minor), 0));
 
-const reload = () => store.loadSales({ page: page.value, status: statusFilter.value });
+const reload = () => store.loadSales({ page: page.value, status: statusFilter.value, typeId: typeFilter.value, overdue: overdueOnly.value });
+const sortedInstalments = (sale) => [...(sale.pue_appliance_instalments ?? [])].sort((a, b) => a.instalment_number - b.instalment_number);
+const nextInstalment = (sale) => sortedInstalments(sale).find((item) => item.status === "scheduled");
+const isOverdue = (item) => item?.status === "scheduled" && item.due_on < new Date().toISOString().slice(0, 10);
+const formatDue = (item) => `${isOverdue(item) ? "Overdue" : "Due"} ${new Date(`${item.due_on}T00:00:00`).toLocaleDateString("en-GB")}`;
 function goTo(next) { page.value = next; reload(); }
 function flash(message) {
   toast.value = message;
@@ -250,7 +304,8 @@ function flash(message) {
 function close() { mode.value = null; }
 
 async function openSell() {
-  Object.assign(sell, { customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", depositMethod: "cash" });
+  const nextMonth = new Date(); nextMonth.setMonth(nextMonth.getMonth() + 1);
+  Object.assign(sell, { customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", depositMethod: "cash", termMonths: 18, firstDueOn: nextMonth.toISOString().slice(0, 10), overdueAction: "manual", graceDays: 5 });
   customerQuery.value = "";
   store.customers = [];
   problems.value = [];
@@ -276,19 +331,23 @@ function onUnitChosen() {
 async function submitSell() {
   problems.value = [];
   const total = minorFromNaira(sell.total);
-  const deposit = sell.deposit === "" ? 0 : minorFromNaira(sell.deposit);
+  const deposit = sell.saleType === "instalment" ? Math.round((total ?? 0) / 10) : sell.deposit === "" ? 0 : minorFromNaira(sell.deposit);
   if (!sell.customer) problems.value.push("Choose a Beverly customer.");
   if (!sell.applianceId) problems.value.push("Choose an appliance unit.");
   if (total === null || total <= 0) problems.value.push("Enter the price in naira.");
   if (deposit === null) problems.value.push("Enter the amount in naira, or leave it empty.");
   if (total && deposit !== null && deposit > total) problems.value.push("The amount cannot be more than the price.");
   if (sell.saleType === "full" && deposit && total && deposit !== total) problems.value.push("A full sale takes the whole price, or nothing yet.");
+  if (sell.saleType === "instalment" && !sell.firstDueOn) problems.value.push("Choose the first repayment date.");
+  if (sell.overdueAction === "disconnect" && !sell.meterId) problems.value.push("Link a customer meter before choosing automated disconnect requests.");
   if (problems.value.length) return;
   saving.value = true;
   try {
     await store.sell({
       applianceId: sell.applianceId, customerId: sell.customer.id, meterId: sell.meterId || null, saleType: sell.saleType,
-      totalMinor: total, depositMinor: deposit, depositMethod: sell.depositMethod
+      totalMinor: total, depositMinor: deposit, depositMethod: sell.depositMethod,
+      termMonths: sell.saleType === "instalment" ? sell.termMonths : null, firstDueOn: sell.saleType === "instalment" ? sell.firstDueOn : null,
+      overdueAction: sell.overdueAction, graceDays: sell.graceDays
     });
     mode.value = null;
     flash("Sale recorded.");
@@ -298,27 +357,49 @@ async function submitSell() {
   } finally { saving.value = false; }
 }
 
-function openPay(sale) {
+async function openPay(sale) {
   // One key per dialog: a retry after a dropped connection can never record the money twice.
-  Object.assign(pay, { id: sale.id, balanceMinor: sale.balanceMinor, amount: "", method: "cash", reference: "", key: crypto.randomUUID() });
+  let full;
+  try { full = await store.getSale(sale.id); }
+  catch (failure) { flash(failure.message); return; }
+  Object.assign(pay, { id: sale.id, balanceMinor: sale.balanceMinor, instalments: sortedInstalments(full).filter((item) => item.status === "scheduled"), instalmentIds: [], method: "cash", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null });
   problems.value = [];
   mode.value = "pay";
+  Object.assign(pay, { scheduled: Boolean(full.term_months), amount: "" });
 }
 async function submitPay() {
   problems.value = [];
-  const amount = minorFromNaira(pay.amount);
-  if (amount === null || amount <= 0) problems.value.push("Enter the amount received in naira.");
-  else if (amount > pay.balanceMinor) problems.value.push(`That is more than the ${nairaFromMinor(pay.balanceMinor)} still owed.`);
+  const amountMinor = minorFromNaira(pay.amount);
+  if (pay.scheduled && !pay.instalmentIds.length) problems.value.push("Select at least one repayment month.");
+  if (!pay.scheduled && (!amountMinor || amountMinor > pay.balanceMinor)) problems.value.push("Enter a payment up to the outstanding balance.");
   if (problems.value.length) return;
   saving.value = true;
   try {
-    await store.recordPayment(pay.id, { amountMinor: amount, method: pay.method, reference: pay.reference.trim() || null }, pay.key);
+    let receiptPath = null;
+    if (pay.scheduled) {
+      if (pay.receipt) receiptPath = await store.createReceiptUpload(pay.id, pay.receipt);
+      await store.recordScheduledPayment(pay.id, { instalmentIds: pay.instalmentIds, method: pay.method, reference: pay.reference.trim() || null, receiptPath, note: pay.note.trim() || null }, pay.key);
+    } else {
+      await store.recordPayment(pay.id, { amountMinor, method: pay.method, reference: pay.reference.trim() || null }, pay.key);
+    }
     mode.value = null;
     flash("Payment recorded.");
     await reload();
   } catch (failure) {
     problems.value = [failure.message];
   } finally { saving.value = false; }
+}
+async function startPaystack() {
+  problems.value = [];
+  if (!pay.instalmentIds.length) { problems.value = ["Select at least one repayment month."]; return; }
+  saving.value = true;
+  try { pay.checkout = await store.startPaystack(pay.id, pay.instalmentIds); window.open(pay.checkout.authorizationUrl, "_blank", "noopener,noreferrer"); }
+  catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
+}
+async function verifyPaystack() {
+  saving.value = true;
+  try { const outcome = await store.verifyPaystack(pay.id); if (outcome.sale?.status === "completed" || outcome.results?.some((item) => item.status === "fulfilled" || item.status === "already_fulfilled")) { mode.value = null; flash("Paystack payment confirmed."); await reload(); } else problems.value = ["Paystack has not confirmed this payment yet."]; }
+  catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
 }
 
 async function openDetail(id) {
@@ -343,7 +424,27 @@ async function submitEnd() {
   } finally { saving.value = false; }
 }
 
-onMounted(reload);
+async function refreshDetail() { detail.value = await store.getSale(detail.value.id); }
+async function openRecovery() {
+  problems.value = [];
+  if (recovery.reason.trim().length < 3) { problems.value = ["Add a recovery reason or customer contact note."]; return; }
+  saving.value = true;
+  try { await store.createRecoveryCase(detail.value.id, { caseType: recovery.caseType, reason: recovery.reason.trim() }); recovery.reason = ""; await refreshDetail(); flash("Recovery case opened."); }
+  catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
+}
+async function submitMeterAction() {
+  problems.value = [];
+  if (meterAction.reason.trim().length < 3) { problems.value = ["Give a reason for the meter request."]; return; }
+  saving.value = true;
+  try { await store.requestMeterAction(detail.value.id, { action: meterAction.action, reason: meterAction.reason.trim(), source: "manual" }); meterAction.reason = ""; await refreshDetail(); flash("Meter action queued for provider confirmation."); }
+  catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
+}
+
+watch(() => [sell.total, sell.saleType], () => {
+  if (sell.saleType === "instalment") sell.deposit = sell.total ? String(Math.round((minorFromNaira(sell.total) ?? 0) / 10) / 100) : "";
+});
+
+onMounted(async () => { await Promise.all([reload(), registry.loadOptions("appliance-types")]); });
 onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); });
 </script>
 
@@ -354,4 +455,13 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); });
 .app-pick-item:disabled { opacity: .55; cursor: not-allowed; }
 .app-pick-item small { color: var(--acob-muted); font-size: 12px; }
 .app-chosen { margin: 8px 0 0; padding: 10px 14px; border-radius: var(--acob-radius-md); background: var(--color-success-soft); font-size: 14px; font-weight: 600; }
+.app-plan { display: grid; gap: 4px; padding: 14px; border-radius: var(--acob-radius-md); background: var(--acob-surface); border: 1px solid var(--acob-line); }
+.app-plan span, .app-payment-total { font-variant-numeric: tabular-nums; }
+.app-instalments, .app-schedule { display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.app-instalment, .app-schedule-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); }
+.app-instalment span { display: grid; }.app-instalment small { font-size: 12px; color: var(--acob-muted); }
+.app-instalment.is-overdue, .app-schedule-row.overdue { border-color: var(--acob-danger); }.app-overdue { color: var(--acob-danger); font-weight: 700; }
+.app-schedule-row { grid-template-columns: 1fr 1fr 1fr 1fr; font-size: 13px; }.app-schedule-row.paid { opacity: .7; }
+.app-customer-bio dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }.app-customer-bio dl div { padding: 10px; border-radius: var(--acob-radius-md); background: var(--acob-surface); }.app-customer-bio dt { color: var(--acob-muted); font-size: 12px; }.app-customer-bio dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .app-customer-bio dl { grid-template-columns: 1fr; }.app-schedule-row { grid-template-columns: 1fr 1fr; } }
 </style>

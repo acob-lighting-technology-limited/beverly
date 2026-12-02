@@ -23,7 +23,7 @@ const uuid = z.string().uuid();
 const money = z.number().int().min(0).max(10_000_000_000);
 
 const typeBase = z.object({
-    name: text(2, 120), category: z.enum(['fridge', 'grinder', 'freezer', 'other']).optional(),
+    name: text(2, 120), category: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).optional(),
     defaultPriceMinor: money.nullable().optional(), active: z.boolean().optional(), notes: optionalText(500),
 });
 const unitBase = z.object({
@@ -34,6 +34,7 @@ const update = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
     schema.partial().strict().refine((value) => Object.keys(value).length > 0, 'Send at least one field to change.');
 
 export const APPLIANCE_RESOURCES = {
+    categories: { table: 'pue_appliance_categories', create: z.object({ key: z.string().trim().regex(/^[a-z][a-z0-9-]{1,39}$/), name: text(2, 80), active: z.boolean().optional() }).strict(), update: update(z.object({ key: z.string().trim().regex(/^[a-z][a-z0-9-]{1,39}$/), name: text(2, 80), active: z.boolean().optional() })), search: ['name', 'key'], order: 'name', select: '*' },
     types: { table: 'pue_appliance_types', create: typeBase.strict(), update: update(typeBase), search: ['name'], order: 'name', select: '*' },
     units: {
         table: 'pue_appliances', create: unitBase.strict(), update: update(unitBase), search: ['serial_number'], order: 'serial_number',
@@ -64,6 +65,10 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 sale_not_active: ['That sale is not active.', 409],
                 overpayment: ['That is more than the balance still owed.', 409],
                 idempotency_conflict: ['That request key was already used for a different payment.', 409],
+                invalid_payment_plan: ['Choose a 13, 18 or 24-month plan and a first due date.', 400],
+                deposit_must_be_ten_percent: ['The initial deposit must be exactly 10% of the price.', 400],
+                instalments_required: ['Select at least one repayment month.', 400],
+                invalid_instalments: ['One or more selected months are already paid or do not belong to this sale.', 409],
             };
             const hit = known[String(error?.message ?? '')];
             return hit ? new PueApplianceError(String(error?.message), hit[0], hit[1]) : new PueApplianceError('not_found', 'Record not found.', 404);
@@ -76,7 +81,7 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
     }
 }
 
-type ListOpts = { limit: number; offset: number; q?: string; status?: string };
+type ListOpts = { limit: number; offset: number; q?: string; status?: string; typeId?: string; category?: string };
 
 export async function listApplianceResource(resource: ApplianceResource, opts: ListOpts) {
     const cfg = APPLIANCE_RESOURCES[resource];
@@ -84,9 +89,24 @@ export async function listApplianceResource(resource: ApplianceResource, opts: L
     const q = opts.q?.trim().replace(/[%,()]/g, '');
     if (q) query = query.or(cfg.search.map((column) => `${column}.ilike.%${q}%`).join(','));
     if (opts.status) query = query.eq('status', opts.status);
+    if (resource === 'units' && opts.typeId) query = query.eq('type_id', uuid.parse(opts.typeId));
+    if (resource === 'types' && opts.category) query = query.eq('category', opts.category);
     const { data, error, count } = await query;
     if (error) throw mapDbError(error);
-    return { items: data ?? [], total: count ?? 0 };
+    const rows = (data ?? []) as unknown as Record<string, unknown>[];
+    return { items: rows.map((row) => resource === 'categories' ? { ...row, id: row.key } : row), total: count ?? 0 };
+}
+
+export async function applianceStockSummary() {
+    const count = async (status?: string) => {
+        let query = adminClient.from('pue_appliances').select('id', { count: 'exact', head: true });
+        if (status) query = query.eq('status', status);
+        const { count: total, error } = await query;
+        if (error) throw mapDbError(error);
+        return total ?? 0;
+    };
+    const [total, inStock, sold, faulty, retired] = await Promise.all([count(), count('in_stock'), count('sold'), count('faulty'), count('retired')]);
+    return { total, inStock, sold, faulty, retired };
 }
 
 export async function createApplianceResource(resource: ApplianceResource, body: unknown, actorId: string) {
@@ -97,14 +117,29 @@ export async function createApplianceResource(resource: ApplianceResource, body:
     return data;
 }
 
+const unitImportRow = unitBase.pick({ typeId: true, serialNumber: true, siteId: true, notes: true }).extend({
+    status: z.enum(['in_stock', 'faulty', 'retired']).default('in_stock'),
+}).strict();
+export const unitImportSchema = z.object({ rows: z.array(unitImportRow).min(1).max(500) }).strict();
+
+/** Validated bulk insert. A duplicate or invalid row rejects the batch; no partial success is reported. */
+export async function importApplianceUnits(body: unknown, actorId: string) {
+    const { rows } = unitImportSchema.parse(body);
+    const payload = rows.map((row) => ({ ...toRow(row), created_by: actorId }));
+    const { data, error } = await adminClient.from('pue_appliances').insert(payload).select('id, serial_number');
+    if (error) throw mapDbError(error);
+    return { imported: data?.length ?? 0, items: data ?? [] };
+}
+
 export async function updateApplianceResource(resource: ApplianceResource, id: string, body: unknown) {
     const cfg = APPLIANCE_RESOURCES[resource];
-    uuid.parse(id);
+    if (resource === 'categories') z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).parse(id);
+    else uuid.parse(id);
     const input = cfg.update.parse(body) as Record<string, unknown>;
-    const { data, error } = await adminClient.from(cfg.table).update(toRow(input)).eq('id', id).select('*').maybeSingle();
+    const { data, error } = await adminClient.from(cfg.table).update(toRow(input)).eq(resource === 'categories' ? 'key' : 'id', id).select('*').maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
-    return data;
+    return resource === 'categories' ? { ...data, id: data.key } : data;
 }
 
 // ── Beverly CRM customer lookup (read-only) ──────────────────────────────────────────────────────
@@ -139,13 +174,31 @@ const methodEnum = z.enum(['cash', 'transfer', 'pos']);
 export const sellSchema = z.object({
     applianceId: uuid, customerId: uuid, meterId: optionalText(64), saleType: z.enum(['full', 'instalment']),
     totalMinor: money.refine((v) => v > 0, 'The price must be more than zero.'), depositMinor: money.default(0), depositMethod: methodEnum.default('cash'),
+    termMonths: z.union([z.literal(13), z.literal(18), z.literal(24)]).nullable().optional(),
+    firstDueOn: z.iso.date().nullable().optional(), overdueAction: z.enum(['manual', 'notify', 'disconnect']).default('manual'),
+    graceDays: z.number().int().min(0).max(60).default(5),
 }).strict()
     .refine((v) => v.depositMinor <= v.totalMinor, { message: 'The deposit cannot be more than the price.', path: ['depositMinor'] })
     // A full sale is paid in one go: the whole price, or nothing taken yet.
-    .refine((v) => v.saleType === 'instalment' || v.depositMinor === 0 || v.depositMinor === v.totalMinor, { message: 'A full sale takes the whole price, or no deposit.', path: ['depositMinor'] });
+    .refine((v) => v.saleType === 'instalment' || v.depositMinor === 0 || v.depositMinor === v.totalMinor, { message: 'A full sale takes the whole price, or no deposit.', path: ['depositMinor'] })
+    .refine((v) => v.saleType !== 'instalment' || (v.termMonths && v.firstDueOn), { message: 'Choose a term and first due date.', path: ['termMonths'] })
+    .refine((v) => v.saleType !== 'instalment' || v.depositMinor === Math.round(v.totalMinor * 0.1), { message: 'The initial deposit must be exactly 10% of the price.', path: ['depositMinor'] });
 
 export const paymentSchema = z.object({ amountMinor: money.refine((v) => v > 0, 'The amount must be more than zero.'), method: methodEnum, reference: optionalText(80) }).strict();
+export const scheduledPaymentSchema = z.object({
+    instalmentIds: z.array(uuid).min(1).max(24), method: methodEnum, reference: optionalText(80),
+    receiptPath: optionalText(500), note: optionalText(300),
+}).strict();
 export const endSaleSchema = z.object({ outcome: z.enum(['repossessed', 'cancelled']), reason: text(3, 200) }).strict();
+export const recoveryCaseSchema = z.object({
+    caseType: z.enum(['overdue', 'cancellation', 'repossession']), reason: text(3, 500),
+    promisedOn: z.iso.date().nullable().optional(), visitOn: z.iso.date().nullable().optional(),
+}).strict();
+export const recoveryUpdateSchema = z.object({
+    status: z.enum(['open', 'contacted', 'promised', 'scheduled', 'resolved', 'cancelled']),
+    promisedOn: z.iso.date().nullable().optional(), visitOn: z.iso.date().nullable().optional(), resolution: optionalText(500),
+}).strict().refine((v) => v.status !== 'resolved' || Boolean(v.resolution), { message: 'Record the resolution.', path: ['resolution'] });
+export const meterActionSchema = z.object({ action: z.enum(['disconnect', 'reconnect']), reason: text(3, 500), source: z.enum(['manual', 'automation']).default('manual') }).strict();
 
 export function requireIdempotencyKey(value: unknown): string {
     if (typeof value === 'string' && value.length >= 8 && value.length <= 120) return value;
@@ -157,14 +210,47 @@ export async function sellAppliance(body: unknown, actorId: string) {
     const { data, error } = await adminClient.rpc('pue_sell_appliance', {
         p_appliance_id: input.applianceId, p_customer_id: input.customerId, p_meter_id: input.meterId ?? null, p_sale_type: input.saleType,
         p_total_minor: input.totalMinor, p_deposit_minor: input.depositMinor, p_deposit_method: input.depositMethod, p_actor: actorId,
+        p_term_months: input.saleType === 'instalment' ? input.termMonths : null,
+        p_first_due_on: input.saleType === 'instalment' ? input.firstDueOn : null,
+        p_overdue_action: input.overdueAction, p_grace_days: input.graceDays,
     });
     if (error) throw mapDbError(error);
     return data;
 }
 
+export async function recordScheduledPayment(saleId: string, body: unknown, key: string, actorId: string) {
+    uuid.parse(saleId);
+    const input = scheduledPaymentSchema.parse(body);
+    if (input.receiptPath && (input.receiptPath.split('/').length !== 2 || !input.receiptPath.startsWith(saleId + '/'))) {
+        throw new PueApplianceError('invalid_receipt', 'Choose a receipt for this sale.', 400);
+    }
+    const { data, error } = await adminClient.rpc('pue_record_scheduled_appliance_payment', {
+        p_sale_id: saleId, p_instalment_ids: input.instalmentIds, p_method: input.method,
+        p_reference: input.reference ?? null, p_receipt_path: input.receiptPath ?? null,
+        p_note: input.note ?? null, p_key: key, p_actor: actorId,
+    });
+    if (error) throw mapDbError(error);
+    return data;
+}
+
+const RECEIPT_BUCKET = 'pue-payment-receipts';
+export async function createReceiptUpload(saleId: string, fileName: string, contentType: string) {
+    uuid.parse(saleId);
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(contentType)) throw new PueApplianceError('invalid_receipt_type', 'Use a JPG, PNG, WebP or PDF receipt.', 400);
+    const ext = fileName.toLowerCase().split('.').pop()?.replace(/[^a-z0-9]/g, '') || 'bin';
+    const path = `${saleId}/${crypto.randomUUID()}.${ext}`;
+    const { data, error } = await adminClient.storage.from(RECEIPT_BUCKET).createSignedUploadUrl(path);
+    if (error) throw mapDbError(error);
+    return { path, token: data.token, signedUrl: data.signedUrl };
+}
+
 export async function recordAppliancePayment(saleId: string, body: unknown, key: string, actorId: string) {
     uuid.parse(saleId);
     const input = paymentSchema.parse(body);
+    const { data: sale, error: lookupError } = await adminClient.from('pue_appliance_sales').select('term_months').eq('id', saleId).maybeSingle();
+    if (lookupError) throw mapDbError(lookupError);
+    if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
+    if (sale.term_months !== null) throw new PueApplianceError('instalments_required', 'Select the repayment months for this plan.', 400);
     const { data, error } = await adminClient.rpc('pue_record_appliance_payment', {
         p_sale_id: saleId, p_amount_minor: input.amountMinor, p_method: input.method, p_reference: input.reference ?? null, p_key: key, p_actor: actorId,
     });
@@ -172,10 +258,10 @@ export async function recordAppliancePayment(saleId: string, body: unknown, key:
     return data;
 }
 
-export async function endApplianceSale(id: string, body: unknown) {
+export async function endApplianceSale(id: string, body: unknown, actorId?: string) {
     uuid.parse(id);
     const input = endSaleSchema.parse(body);
-    const { data, error } = await adminClient.rpc('pue_end_appliance_sale', { p_id: id, p_outcome: input.outcome });
+    const { data, error } = await adminClient.rpc('pue_end_appliance_sale', { p_id: id, p_outcome: input.outcome, p_reason: input.reason, p_actor: actorId ?? null });
     if (error) throw mapDbError(error);
     return { sale: data, reason: input.reason };
 }
@@ -189,12 +275,19 @@ export function withBalance(row: SaleRow) {
     return { ...rest, paidMinor, balanceMinor: Number(row.total_minor) - paidMinor };
 }
 
-const SALE_SELECT = '*, customers(full_name, phone), pue_appliances(serial_number, pue_appliance_types(name)), pue_appliance_payments(amount_minor)';
+const SALE_SELECT = '*, customers(full_name, phone, email, status), pue_appliances(serial_number, type_id, pue_appliance_types(name, category)), pue_appliance_payments(amount_minor), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status)';
 
-export async function listApplianceSales(opts: { limit: number; offset: number; status?: string }) {
-    let query = adminClient.from('pue_appliance_sales').select(SALE_SELECT, { count: 'exact' })
+export async function listApplianceSales(opts: { limit: number; offset: number; status?: string; typeId?: string; overdue?: string }) {
+    const overdue = opts.overdue === 'true';
+    const select = SALE_SELECT +
+        (opts.typeId ? ', type_match:pue_appliances!inner()' : '') +
+        (overdue ? ', overdue_match:pue_appliance_instalments!inner()' : '');
+    let query = adminClient.from('pue_appliance_sales').select(select, { count: 'exact' })
         .order('created_at', { ascending: false }).range(opts.offset, opts.offset + opts.limit - 1);
     if (opts.status) query = query.eq('status', opts.status);
+    if (opts.typeId) query = query.eq('type_match.type_id', uuid.parse(opts.typeId));
+    if (overdue) query = query.eq('status', 'active').eq('overdue_match.status', 'scheduled')
+        .lt('overdue_match.due_on', new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos' }).format(new Date()));
     const { data, error, count } = await query;
     if (error) throw mapDbError(error);
     return { items: (data ?? []).map((r) => withBalance(r as unknown as SaleRow)), total: count ?? 0 };
@@ -203,13 +296,37 @@ export async function listApplianceSales(opts: { limit: number; offset: number; 
 export async function getApplianceSale(id: string) {
     uuid.parse(id);
     const { data, error } = await adminClient.from('pue_appliance_sales')
-        .select('*, customers(full_name, phone), pue_appliances(serial_number, pue_appliance_types(name)), pue_appliance_payments(id, amount_minor, method, reference, created_at)')
+        .select('*, customers(id, full_name, phone, email, status, customer_meters(meter_id)), pue_appliances(serial_number, pue_appliance_types(name, category)), pue_appliance_payments(id, amount_minor, method, reference, receipt_path, note, created_at), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status, paid_at), pue_appliance_recovery_cases(*), pue_appliance_meter_actions(*)')
         .eq('id', id).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
     const row = data as unknown as SaleRow & { pue_appliance_payments: Record<string, unknown>[] };
     const payments = [...row.pue_appliance_payments].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
-    return { ...withBalance(row), payments };
+    const paymentsWithUrls = await Promise.all(payments.map(async (payment) => {
+        const path = payment.receipt_path as string | null;
+        if (!path || path.split('/').length !== 2 || !path.startsWith(id + '/')) return { ...payment, receiptUrl: null };
+        const { data: signed } = await adminClient.storage.from(RECEIPT_BUCKET).createSignedUrl(path, 300);
+        return { ...payment, receiptUrl: signed?.signedUrl ?? null };
+    }));
+    return { ...withBalance(row), payments: paymentsWithUrls };
+}
+
+export async function createRecoveryCase(saleId: string, body: unknown, actorId: string) {
+    uuid.parse(saleId); const input = recoveryCaseSchema.parse(body);
+    const { data, error } = await adminClient.from('pue_appliance_recovery_cases').insert({ sale_id: saleId, case_type: input.caseType, reason: input.reason, promised_on: input.promisedOn ?? null, visit_on: input.visitOn ?? null, created_by: actorId }).select('*').single();
+    if (error) throw mapDbError(error); return data;
+}
+export async function updateRecoveryCase(id: string, body: unknown) {
+    uuid.parse(id); const input = recoveryUpdateSchema.parse(body);
+    const { data, error } = await adminClient.from('pue_appliance_recovery_cases').update({ status: input.status, promised_on: input.promisedOn ?? null, visit_on: input.visitOn ?? null, resolution: input.resolution ?? null, resolved_at: input.status === 'resolved' ? new Date().toISOString() : null }).eq('id', id).select('*').maybeSingle();
+    if (error) throw mapDbError(error); if (!data) throw new PueApplianceError('not_found', 'Recovery case not found.', 404); return data;
+}
+export async function requestMeterAction(saleId: string, body: unknown, actorId: string) {
+    uuid.parse(saleId); const input = meterActionSchema.parse(body);
+    const { data: sale, error: saleError } = await adminClient.from('pue_appliance_sales').select('meter_id').eq('id', saleId).maybeSingle();
+    if (saleError) throw mapDbError(saleError); if (!sale?.meter_id) throw new PueApplianceError('meter_required', 'This sale has no linked meter.', 409);
+    const { data, error } = await adminClient.from('pue_appliance_meter_actions').insert({ sale_id: saleId, meter_id: sale.meter_id, action: input.action, source: input.source, reason: input.reason, requested_by: actorId }).select('*').single();
+    if (error) throw mapDbError(error); return data;
 }
 
 // ── Faults ──────────────────────────────────────────────────────────────────────────────────────

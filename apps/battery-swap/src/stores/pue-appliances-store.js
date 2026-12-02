@@ -27,11 +27,11 @@ export const usePueAppliancesStore = defineStore("pue-appliances", {
   }),
 
   actions: {
-    async loadSales({ page = 1, status = "" } = {}) {
+    async loadSales({ page = 1, status = "", typeId = "", overdue = false } = {}) {
       this.salesLoading = true;
       this.salesError = null;
       try {
-        this.sales = await pueApi.listApplianceSales({ limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, status });
+        this.sales = await pueApi.listApplianceSales({ limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, status, typeId, overdue: overdue ? "true" : "" });
       } catch (error) {
         this.sales = emptyList();
         this.salesError = error.message;
@@ -53,6 +53,15 @@ export const usePueAppliancesStore = defineStore("pue-appliances", {
     recordPayment(id, body, idempotencyKey) {
       return pueApi.recordAppliancePayment(id, body, idempotencyKey);
     },
+    recordScheduledPayment(id, body, idempotencyKey) {
+      return pueApi.recordScheduledAppliancePayment(id, body, idempotencyKey);
+    },
+    startPaystack(id, instalmentIds) { return pueApi.startAppliancePaystack(id, instalmentIds); },
+    verifyPaystack(id) { return pueApi.verifyAppliancePaystack(id); },
+    createReceiptUpload(id, file) { return pueApi.createReceiptUpload(id, file); },
+    createRecoveryCase(id, body) { return pueApi.createRecoveryCase(id, body); },
+    updateRecoveryCase(id, body) { return pueApi.updateRecoveryCase(id, body); },
+    requestMeterAction(id, body) { return pueApi.requestMeterAction(id, body); },
 
     endSale(id, body) {
       return pueApi.endApplianceSale(id, body);
