@@ -1,8 +1,10 @@
 # Product
 
-## Register
+<!-- impeccable:product-schema 1 -->
 
-product
+## Platform
+
+web
 
 ## Users
 
@@ -20,7 +22,19 @@ Calm, precise, accountable. The interface should feel operationally mature, read
 
 Avoid generic SaaS card mosaics, decorative dashboards that hide task priority, low-contrast gray text, ornamental motion, and marketing-style copy inside operational screens.
 
-## Design Principles
+## Positioning
+
+Beverly brings customer, meter, wallet, and field operations into a shared platform. Staff and customers use separate portals appropriate to their roles.
+
+## Operating Context
+
+Staff review CRM accounts, meter and wallet activity, receipts, and operational exceptions. The Customer portal handles customer self-service. Beverly PUE handles battery-swap and appliance operations. Application and database changes have separate release and verification steps.
+
+## Evidence on Hand
+
+See [repository standards](AGENTS.md) for workspace boundaries and operational invariants, and [architecture](docs/ARCHITECTURE.md) for shared platform context. Workspace product records describe the audience and workflows specific to their portals.
+
+## Product Principles
 
 - Put live status and required action ahead of decoration.
 - Preserve trust through clear hierarchy, explicit state labels, and stable controls.

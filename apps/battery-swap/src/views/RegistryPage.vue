@@ -11,7 +11,7 @@
       </div>
     </header>
 
-    <div class="reg-tools">
+    <div class="reg-tools" :class="{ 'stock-filters': resource === 'appliance-units' }">
       <label class="reg-search">
         <span class="reg-sr">Search {{ config.title }}</span>
         <input
@@ -135,6 +135,10 @@
             autocomplete="off"
           />
           <p v-if="field.help" class="reg-help">{{ field.help }}</p>
+          <p v-if="resource === 'appliance-units' && field.key === 'siteId'" class="reg-help">
+            Select the Beverly site that holds this unit. Leave it unassigned if the location is unknown.
+            <router-link to="/sites" data-testid="manage-stock-sites">Manage sites</router-link>
+          </p>
         </div>
 
         <div v-if="resource === 'appliance-types'" class="reg-field">
@@ -340,6 +344,13 @@ onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(toastTimer); });
 </script>
 
 <style scoped>
+.stock-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
+.stock-filters .reg-search { width: 100%; max-width: none; min-width: 0; }
+.stock-filters .reg-count { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .stock-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stock-filters .reg-search { grid-column: 1 / -1; }
+}
 .reg-stock-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .reg-stock-strip span { padding: 8px 12px; border: 1px solid var(--acob-line); border-radius: 999px; background: var(--acob-surface); font-size: 13px; }
 .reg-stock-strip b { font-variant-numeric: tabular-nums; }

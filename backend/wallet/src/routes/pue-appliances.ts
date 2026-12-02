@@ -18,6 +18,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { logAction } from '../services/audit.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
 import {
     applianceStockSummary, createApplianceResource, createFault, createReceiptUpload, createRecoveryCase, endApplianceSale, getApplianceSale, importApplianceUnits, isApplianceResource, listApplianceResource,
@@ -33,6 +34,7 @@ const paging = z.object({
     typeId: z.string().uuid().optional(),
     category: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).optional(),
     overdue: z.enum(['true', 'false']).optional(),
+    scheduled: z.enum(['true']).optional(),
 });
 
 const route: FastifyPluginAsync = async (fastify) => {
@@ -49,6 +51,21 @@ const route: FastifyPluginAsync = async (fastify) => {
     };
     const audit = (req: { actor?: { userId: string; role: string }; ip: string }, action: string, targetType: string, targetId: string, after?: Record<string, unknown>) =>
         logAction({ actorUserId: req.actor!.userId, actorType: 'staff', actorRole: req.actor!.role, ip: req.ip, action, targetType, targetId, ...(after ? { after } : {}) });
+
+    fastify.get('/appliance-payment-settings', async (_req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try { return { settings: await getAppliancePaymentSettings() }; } catch (error) { return fail(reply, error); }
+    });
+    fastify.patch('/appliance-payment-settings', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const actor = req.actor!;
+        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can change appliance payment settings.' });
+        try {
+            const settings = await updateAppliancePaymentSettings(req.body, actor.userId);
+            await audit(req, 'pue.appliance_payment_settings.updated', 'pue_settings', 'appliance_manual_repayments_enabled', settings);
+            return { settings };
+        } catch (error) { return fail(reply, error); }
+    });
 
     fastify.get('/appliances/:resource', async (req, reply) => {
         const { resource } = req.params as { resource: string };
@@ -148,6 +165,7 @@ const route: FastifyPluginAsync = async (fastify) => {
         } catch (error) { return fail(reply, error); }
     });
     fastify.post('/appliance-sales/:id/paystack/verify', async (req, reply) => {
+        if (!operatorOnly(req.actor!.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try { return { ok: true, ...(await verifyAppliancePaystack(id)), sale: await getApplianceSale(id) }; } catch (error) { return fail(reply, error); }
     });

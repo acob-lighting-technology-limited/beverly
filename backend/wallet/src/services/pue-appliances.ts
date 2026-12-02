@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
+import { normalizePhone } from './pue-registry.js';
 
 export class PueApplianceError extends Error {
     constructor(public code: string, message: string, public statusCode: number) {
@@ -143,28 +144,36 @@ export async function updateApplianceResource(resource: ApplianceResource, id: s
 }
 
 // ── Beverly CRM customer lookup (read-only) ──────────────────────────────────────────────────────
+async function customerAccountMeters(customerIds: string[] | null, meterQuery: string | null) {
+    if (customerIds?.length === 0) return [];
+    const query = adminClient.rpc('pue_customer_account_meters', { p_customer_ids: customerIds, p_meter_query: meterQuery });
+    const { data, error } = await (meterQuery ? query.order('meter_id').order('customer_id').limit(10) : query);
+    if (error) throw mapDbError(error);
+    return (data ?? []) as { customer_id: string; meter_id: string }[];
+}
+
 export async function searchCustomers(q: string) {
     const safe = q.trim().replace(/[%,()\\_]/g, '');
     if (safe.length < 2) throw new PueApplianceError('query_too_short', 'Type at least 2 characters to search customers.', 400);
     const found = new Map<string, Record<string, unknown>>();
-    const byText = await adminClient.from('customers').select('id, full_name, phone, email, status')
+    const byText = await adminClient.from('customers').select('id, full_name, phone, email, status, users(phone)')
         .or(`full_name.ilike.%${safe}%,phone.ilike.%${safe}%,email.ilike.%${safe}%`).limit(10);
     if (byText.error) throw mapDbError(byText.error);
     for (const row of byText.data ?? []) found.set((row as { id: string }).id, row as Record<string, unknown>);
 
-    const byMeter = await adminClient.from('customer_meters').select('customer_id').ilike('meter_id', `%${safe}%`).limit(10);
-    if (byMeter.error) throw mapDbError(byMeter.error);
-    const extra = (byMeter.data ?? []).map((r) => (r as { customer_id: string }).customer_id).filter((id) => !found.has(id));
+    const byMeter = await customerAccountMeters(null, safe);
+    const extra = [...new Set(byMeter.map((row) => row.customer_id))].filter((id) => !found.has(id));
     if (extra.length) {
-        const more = await adminClient.from('customers').select('id, full_name, phone, email, status').in('id', extra);
+        const more = await adminClient.from('customers').select('id, full_name, phone, email, status, users(phone)').in('id', extra);
         if (more.error) throw mapDbError(more.error);
         for (const row of more.data ?? []) found.set((row as { id: string }).id, row as Record<string, unknown>);
     }
     const ids = [...found.keys()];
-    const meters = ids.length ? await adminClient.from('customer_meters').select('customer_id, meter_id').in('customer_id', ids) : { data: [], error: null };
-    if (meters.error) throw mapDbError(meters.error);
-    return [...found.values()].slice(0, 10).map((c) => ({
-        ...c, meters: (meters.data ?? []).filter((m) => (m as { customer_id: string }).customer_id === c.id).map((m) => (m as { meter_id: string }).meter_id),
+    const meters = await customerAccountMeters(ids, null);
+    const meterMatches = new Set<unknown>(byMeter.map((row) => row.customer_id));
+    return [...found.values()].sort((a, b) => Number(meterMatches.has(b.id)) - Number(meterMatches.has(a.id))).slice(0, 10).map(({ users, ...c }) => ({
+        ...c, phone: c.phone || (users as { phone?: string | null } | null)?.phone || null,
+        meters: meters.filter((meter) => meter.customer_id === c.id).map((meter) => meter.meter_id).sort(),
     }));
 }
 
@@ -172,6 +181,7 @@ export async function searchCustomers(q: string) {
 const methodEnum = z.enum(['cash', 'transfer', 'pos']);
 
 export const sellSchema = z.object({
+    contactPhone: z.string().trim().max(40).transform(normalizePhone).pipe(z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Enter a Nigerian phone number or include the country code.')).nullable().optional(),
     applianceId: uuid, customerId: uuid, meterId: optionalText(64), saleType: z.enum(['full', 'instalment']),
     totalMinor: money.refine((v) => v > 0, 'The price must be more than zero.'), depositMinor: money.default(0), depositMethod: methodEnum.default('cash'),
     termMonths: z.union([z.literal(13), z.literal(18), z.literal(24)]).nullable().optional(),
@@ -207,20 +217,48 @@ export function requireIdempotencyKey(value: unknown): string {
 
 export async function sellAppliance(body: unknown, actorId: string) {
     const input = sellSchema.parse(body);
-    const { data, error } = await adminClient.rpc('pue_sell_appliance', {
+    const { data, error } = await adminClient.rpc(input.contactPhone ? 'pue_sell_appliance_with_contact' : 'pue_sell_appliance', {
         p_appliance_id: input.applianceId, p_customer_id: input.customerId, p_meter_id: input.meterId ?? null, p_sale_type: input.saleType,
         p_total_minor: input.totalMinor, p_deposit_minor: input.depositMinor, p_deposit_method: input.depositMethod, p_actor: actorId,
         p_term_months: input.saleType === 'instalment' ? input.termMonths : null,
         p_first_due_on: input.saleType === 'instalment' ? input.firstDueOn : null,
         p_overdue_action: input.overdueAction, p_grace_days: input.graceDays,
+        ...(input.contactPhone ? { p_contact_phone: input.contactPhone } : {}),
     });
     if (error) throw mapDbError(error);
     return data;
 }
 
+const MANUAL_PAYMENT_SETTING = 'appliance_manual_repayments_enabled';
+
+export async function getAppliancePaymentSettings() {
+    const { data, error } = await adminClient.from('pue_settings').select('value').eq('key', MANUAL_PAYMENT_SETTING).maybeSingle();
+    if (error) throw mapDbError(error);
+    if (data && typeof data.value !== 'boolean') {
+        throw new PueApplianceError('payment_settings_invalid', 'Appliance payment settings are unavailable.', 503);
+    }
+    return { manualPaymentsEnabled: data?.value ?? true };
+}
+
+export async function updateAppliancePaymentSettings(body: unknown, actorId: string) {
+    const settings = z.object({ manualPaymentsEnabled: z.boolean() }).strict().parse(body);
+    const { error } = await adminClient.from('pue_settings').upsert({
+        key: MANUAL_PAYMENT_SETTING, value: settings.manualPaymentsEnabled, updated_by: actorId, updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' });
+    if (error) throw mapDbError(error);
+    return settings;
+}
+
+async function requireManualPaymentsEnabled() {
+    if (!(await getAppliancePaymentSettings()).manualPaymentsEnabled) {
+        throw new PueApplianceError('manual_payment_disabled', 'Manual appliance repayments are turned off. Use Paystack for scheduled repayments.', 403);
+    }
+}
+
 export async function recordScheduledPayment(saleId: string, body: unknown, key: string, actorId: string) {
     uuid.parse(saleId);
     const input = scheduledPaymentSchema.parse(body);
+    await requireManualPaymentsEnabled();
     if (input.receiptPath && (input.receiptPath.split('/').length !== 2 || !input.receiptPath.startsWith(saleId + '/'))) {
         throw new PueApplianceError('invalid_receipt', 'Choose a receipt for this sale.', 400);
     }
@@ -247,10 +285,17 @@ export async function createReceiptUpload(saleId: string, fileName: string, cont
 export async function recordAppliancePayment(saleId: string, body: unknown, key: string, actorId: string) {
     uuid.parse(saleId);
     const input = paymentSchema.parse(body);
-    const { data: sale, error: lookupError } = await adminClient.from('pue_appliance_sales').select('term_months').eq('id', saleId).maybeSingle();
+    await requireManualPaymentsEnabled();
+    const { data: sale, error: lookupError } = await adminClient.from('pue_appliance_sales').select('term_months,total_minor,pue_appliance_payments(amount_minor,idempotency_key)').eq('id', saleId).maybeSingle();
     if (lookupError) throw mapDbError(lookupError);
     if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
     if (sale.term_months !== null) throw new PueApplianceError('instalments_required', 'Select the repayment months for this plan.', 400);
+    const payments = sale.pue_appliance_payments ?? [];
+    const previous = payments.find((payment) => payment.idempotency_key === key);
+    const amount = previous ? Number(previous.amount_minor) : Number(sale.total_minor) - payments.reduce((sum, payment) => sum + Number(payment.amount_minor), 0);
+    if (input.amountMinor !== amount || amount <= 0) {
+        throw new PueApplianceError('balance_changed', 'The outstanding balance changed. Reopen the sale to review it before recording payment.', 409);
+    }
     const { data, error } = await adminClient.rpc('pue_record_appliance_payment', {
         p_sale_id: saleId, p_amount_minor: input.amountMinor, p_method: input.method, p_reference: input.reference ?? null, p_key: key, p_actor: actorId,
     });
@@ -277,14 +322,21 @@ export function withBalance(row: SaleRow) {
 
 const SALE_SELECT = '*, customers(full_name, phone, email, status), pue_appliances(serial_number, type_id, pue_appliance_types(name, category)), pue_appliance_payments(amount_minor), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status)';
 
-export async function listApplianceSales(opts: { limit: number; offset: number; status?: string; typeId?: string; overdue?: string }) {
+export async function listApplianceSales(opts: { limit: number; offset: number; status?: string; typeId?: string; overdue?: string; scheduled?: string; q?: string }) {
     const overdue = opts.overdue === 'true';
+    const search = opts.q?.trim().replace(/[^\p{L}\p{N} +@.'-]/gu, '');
     const select = SALE_SELECT +
         (opts.typeId ? ', type_match:pue_appliances!inner()' : '') +
-        (overdue ? ', overdue_match:pue_appliance_instalments!inner()' : '');
+        (overdue ? ', overdue_match:pue_appliance_instalments!inner()' : '') +
+        (search ? ', customer_match:customers(), unit_match:pue_appliances()' : '');
     let query = adminClient.from('pue_appliance_sales').select(select, { count: 'exact' })
         .order('created_at', { ascending: false }).range(opts.offset, opts.offset + opts.limit - 1);
     if (opts.status) query = query.eq('status', opts.status);
+    if (opts.scheduled === 'true') query = query.not('term_months', 'is', null);
+    if (search) query = query
+        .or(`full_name.ilike.%${search}%,phone.ilike.%${search}%`, { referencedTable: 'customer_match' })
+        .ilike('unit_match.serial_number', `%${search}%`)
+        .or(`customer_match.not.is.null,unit_match.not.is.null,meter_id.ilike.%${search}%`);
     if (opts.typeId) query = query.eq('type_match.type_id', uuid.parse(opts.typeId));
     if (overdue) query = query.eq('status', 'active').eq('overdue_match.status', 'scheduled')
         .lt('overdue_match.due_on', new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos' }).format(new Date()));
@@ -296,12 +348,22 @@ export async function listApplianceSales(opts: { limit: number; offset: number; 
 export async function getApplianceSale(id: string) {
     uuid.parse(id);
     const { data, error } = await adminClient.from('pue_appliance_sales')
-        .select('*, customers(id, full_name, phone, email, status, customer_meters(meter_id)), pue_appliances(serial_number, pue_appliance_types(name, category)), pue_appliance_payments(id, amount_minor, method, reference, receipt_path, note, created_at), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status, paid_at), pue_appliance_recovery_cases(*), pue_appliance_meter_actions(*)')
+        .select('*, customers(id, full_name, phone, email, status, customer_meters(meter_id)), pue_appliances(serial_number, pue_appliance_types(name, category)), pue_appliance_payments(id, amount_minor, method, reference, receipt_path, note, created_at, pue_appliance_payment_allocations(instalment_id, amount_minor)), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status, paid_at), pue_appliance_recovery_cases(*), pue_appliance_meter_actions(*)')
         .eq('id', id).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
-    const row = data as unknown as SaleRow & { pue_appliance_payments: Record<string, unknown>[] };
-    const payments = [...row.pue_appliance_payments].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    interface PaymentDetail {
+        id: string;
+        amount_minor: number;
+        method: string;
+        reference: string | null;
+        receipt_path: string | null;
+        note: string | null;
+        created_at: string;
+        pue_appliance_payment_allocations: { instalment_id: string; amount_minor: number }[];
+    }
+    const row = data as unknown as SaleRow;
+    const payments = [...((row.pue_appliance_payments ?? []) as PaymentDetail[])].sort((a, b) => a.created_at.localeCompare(b.created_at));
     const paymentsWithUrls = await Promise.all(payments.map(async (payment) => {
         const path = payment.receipt_path as string | null;
         if (!path || path.split('/').length !== 2 || !path.startsWith(id + '/')) return { ...payment, receiptUrl: null };

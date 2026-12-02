@@ -49,6 +49,16 @@
           </dl>
 
           <div v-else-if="panel === 'settings'">
+            <section v-if="auth.user?.role === 'super-admin'" class="acct-group">
+              <h3>Appliance repayments</h3>
+              <label>
+                <input type="checkbox" :checked="manualPayments === true" :disabled="manualPayments === null || paymentSettingsBusy" data-testid="settings-manual-appliance-payment" @change="savePaymentSetting($event.target.checked)" />
+                Allow manual repayments
+              </label>
+              <p class="acct-note">Controls cash, bank transfer and POS repayments across PUE. Paystack and deposits recorded at sale are unaffected.</p>
+              <p v-if="paymentSettingsMessage" class="acct-note" role="status">{{ paymentSettingsMessage }}</p>
+              <button v-if="manualPayments === null && !paymentSettingsBusy" type="button" class="reg-btn" data-testid="settings-payment-retry" @click="loadPaymentSettings">Retry</button>
+            </section>
             <section class="acct-group">
               <h3>Mode</h3>
               <div class="acct-seg" role="radiogroup" aria-label="Mode">
@@ -94,6 +104,7 @@ import { useRouter } from "vue-router";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { PALETTES, palette, setPalette, setTheme, theme } from "../lib/theme.js";
 import { tokenExpiryMs } from "../lib/session.js";
+import { pueApi } from "../services/pue-api.js";
 
 const MODES = [{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 const PORTAL_NAMES = { crm: "CRM", staff_wallet: "Staff wallet", call: "Beverly Call", pue: "Beverly PUE" };
@@ -103,6 +114,9 @@ const router = useRouter();
 const open = ref(false);
 const panel = ref(null);
 const wrap = ref(null);
+const manualPayments = ref(null);
+const paymentSettingsBusy = ref(false);
+const paymentSettingsMessage = ref("");
 
 const firstName = computed(() => {
   const raw = auth.user?.full_name || auth.user?.email || "Beverly";
@@ -126,6 +140,26 @@ const sessionNote = computed(() => {
 function show(name) {
   open.value = false;
   panel.value = name;
+  if (name === "settings" && auth.user?.role === "super-admin") void loadPaymentSettings();
+}
+async function loadPaymentSettings() {
+  paymentSettingsBusy.value = true;
+  paymentSettingsMessage.value = "";
+  manualPayments.value = null;
+  try { manualPayments.value = (await pueApi.getAppliancePaymentSettings()).manualPaymentsEnabled; }
+  catch (error) { paymentSettingsMessage.value = error.message; }
+  finally { paymentSettingsBusy.value = false; }
+}
+async function savePaymentSetting(enabled) {
+  paymentSettingsBusy.value = true;
+  paymentSettingsMessage.value = "";
+  try {
+    manualPayments.value = (await pueApi.updateAppliancePaymentSettings({ manualPaymentsEnabled: enabled })).manualPaymentsEnabled;
+    paymentSettingsMessage.value = "Repayment setting saved.";
+  } catch (error) {
+    manualPayments.value = null;
+    paymentSettingsMessage.value = error.message;
+  } finally { paymentSettingsBusy.value = false; }
 }
 function signOut() {
   open.value = false;

@@ -87,7 +87,7 @@ import {
 import { revokePortalSession } from '../services/portal-session.js';
 import { verifyOwnedPaystackPayment } from '../services/payment-webhooks.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
-import { PueApplianceError } from '../services/pue-appliances.js';
+import { getApplianceSale, PueApplianceError } from '../services/pue-appliances.js';
 import { verifiedPrincipalAmount, verifyTransaction } from '../adapters/paystack.js';
 import { initiateBankProofFunding, listCustomerFunding, uploadBankFundingProof, removeBankFundingProof, FundingError } from '../services/funding.js';
 import { pushConfig, removePushSubscription, savePushSubscription } from '../services/push-notifications.js';
@@ -464,12 +464,13 @@ const customer: FastifyPluginAsync = async (fastify) => {
 
     fastify.get('/appliance-payments', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
+        const { history } = z.object({ history: z.literal('true').optional() }).parse(req.query);
         const customerId = req.actor!.customerId!;
         const meterIds = await activeApplianceMeterIds(customerId);
         if (!meterIds.length) return { sales: [] };
         const { data, error } = await adminClient.from('pue_appliance_sales')
-            .select('id,status,term_months,pue_appliances(serial_number,pue_appliance_types(name)),pue_appliance_instalments(id,instalment_number,due_on,amount_minor,paid_minor,status)')
-            .eq('customer_id', customerId).eq('status', 'active').in('meter_id', meterIds)
+            .select('id,status,term_months,total_minor,deposit_minor,meter_id,pue_appliances(serial_number,pue_appliance_types(name)),pue_appliance_instalments(id,instalment_number,due_on,amount_minor,paid_minor,status)')
+            .eq('customer_id', customerId).in('status', history ? ['active', 'completed'] : ['active']).in('meter_id', meterIds)
             .not('term_months', 'is', null).order('created_at', { ascending: false });
         if (error) throw error;
         return reply.header('Cache-Control', 'no-store').send({ sales: data });
@@ -483,6 +484,21 @@ const customer: FastifyPluginAsync = async (fastify) => {
             if (error instanceof PueApplianceError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
             throw error;
         }
+    });
+    fastify.get('/appliance-payments/:id/repayments', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+        const customerId = req.actor!.customerId!;
+        const meterIds = await activeApplianceMeterIds(customerId);
+        if (!meterIds.length) return reply.code(404).send({ error: 'sale_not_found' });
+        const { data, error } = await adminClient.from('pue_appliance_sales').select('id')
+            .eq('id', id).eq('customer_id', customerId).in('meter_id', meterIds)
+            .in('status', ['active', 'completed']).not('term_months', 'is', null).maybeSingle();
+        if (error) throw error;
+        if (!data) return reply.code(404).send({ error: 'sale_not_found' });
+        const { payments } = await getApplianceSale(id);
+        return { payments: payments.map(({ id, amount_minor, method, reference, created_at, receiptUrl, pue_appliance_payment_allocations }) =>
+            ({ id, amount_minor, method, reference, created_at, receiptUrl, allocations: pue_appliance_payment_allocations })) };
     });
     fastify.post('/appliance-payments/:id/verify', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
