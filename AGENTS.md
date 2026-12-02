@@ -73,7 +73,7 @@ The same honesty applies to `AGENTS.md`. It is written by people and agents, and
 ### Monorepo Boundaries & File Organization
 The Beverly repository is organized as a pnpm monorepo:
 - `apps/admin/` (`@beverly/admin-app`): Vue 3 operations and CRM back-office.
-- `apps/battery-swap/` (`@beverly/battery-swap-app`): **Beverly PUE** portal. Sign-in lands on the PUE Hub (`/hub`), which opens Battery Swap Stations (Yunhe OEM battery operations, 15S cell telemetry inspector, locker cabinet controllers, site inventory, CRM IoT immobilizer) or Electronic Appliances (not built yet). Directory and package names keep `battery-swap` so build and deploy paths stay stable.
+- `apps/battery-swap/` (`@beverly/battery-swap-app`): **Beverly PUE** portal. Sign-in lands on the PUE Hub (`/hub`), which opens Battery Swap Stations (Yunhe OEM battery operations, 15S cell telemetry inspector, locker cabinet controllers, site inventory, CRM IoT immobilizer) or Electronic Appliances (catalogue, serialized inventory, Beverly CRM customer sales, full and instalment payments, analytics, and fault servicing). Remote appliance hardware control is not implemented because no appliance hardware provider is connected. Directory and package names keep `battery-swap` so build and deploy paths stay stable.
 - `apps/customer/` (`@beverly/customer-app`): Customer self-service portal.
 - Beverly Call (call centre) is a separate project in its own folder, not part of this monorepo. It signs staff in against the shared Supabase `users` table and must honour `users.portal_access` (`call`).
 - `apps/vendor/` (`@beverly/vendor-app`): Vendor vending, STS tokens, and wallet workflows.
