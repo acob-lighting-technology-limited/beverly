@@ -121,6 +121,19 @@ export async function createRegistry(resource: RegistryResource, body: unknown, 
     return data;
 }
 
+const riderImportRow = riderBase.pick({ fullName: true, phone: true, email: true, address: true, siteId: true, beverlyCustomerId: true, notes: true }).extend({
+    status: z.enum(['active', 'suspended', 'closed']).default('active'),
+}).strict();
+export const riderImportSchema = z.object({ rows: z.array(riderImportRow).min(1).max(500) }).strict();
+
+export async function importRiders(body: unknown, actorId: string) {
+    const { rows } = riderImportSchema.parse(body);
+    const payload = rows.map((row) => ({ ...toRow(row), created_by: actorId }));
+    const { data, error } = await adminClient.from('pue_riders').insert(payload).select('id, full_name, phone');
+    if (error) throw mapDbError(error);
+    return { imported: data?.length ?? 0, items: data ?? [] };
+}
+
 export async function updateRegistry(resource: RegistryResource, id: string, body: unknown) {
     const cfg = REGISTRY[resource];
     uuid.parse(id);

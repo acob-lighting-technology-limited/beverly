@@ -162,6 +162,18 @@ export function buildSparkMeterProductionCanaryPlan(
     };
 }
 
+/**
+ * Meter references are interpolated into PostgREST `.or()` filters. Reject anything that could
+ * add filter clauses (commas, parentheses, dots-with-operators, quotes) before it reaches the query.
+ */
+export function assertSafeMeterReference(value: unknown): string {
+    const ref = typeof value === 'string' ? value.trim() : '';
+    if (!ref || ref.length > 64 || !/^[A-Za-z0-9_\-:]+$/.test(ref)) {
+        throw new Error('SparkMeter meter reference is invalid');
+    }
+    return ref;
+}
+
 /** Build Koios v1's documented dual authentication headers. */
 export function buildSparkMeterAuthHeaders(apiKey: string, apiSecret: string): Record<'X-API-KEY' | 'X-API-SECRET', string> {
     const key = apiKey.trim();

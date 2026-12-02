@@ -255,7 +255,7 @@ export default {
     },
     emptyTitle() {
       if (this.isSparkMeter) {
-        if (this.activeView === 'active') return 'NOVA Cloud & Mesh Healthy';
+        if (this.activeView === 'active') return 'No NOVA alerts';
         if (this.activeView === 'degraded') return 'No degraded NOVA nodes';
         if (this.activeView === 'history') return 'No recovery history';
         return 'No muted NOVA alerts';
@@ -267,8 +267,8 @@ export default {
     },
     emptyMessage() {
       if (this.isSparkMeter) {
-        if (this.activeView === 'active') return 'NOVA telemetry ingestion pipeline and all 8 mini-grid Base Stations are operational.';
-        if (this.activeView === 'degraded') return 'All Sub-GHz RF uplinks, repeater nodes, and packet delivery rates are healthy.';
+        if (this.activeView === 'active') return 'No NOVA alerts reported. Gateway telemetry may not be connected for this OEM.';
+        if (this.activeView === 'degraded') return 'No degraded nodes reported.';
         if (this.activeView === 'history') return 'Recovered NOVA Base Stations and cleared alarms appear here.';
         return 'Muted or acknowledged alerts appear here.';
       }

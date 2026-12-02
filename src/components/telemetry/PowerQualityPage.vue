@@ -30,15 +30,8 @@
             class="pq-select"
             @change="handleStationChange"
           >
-            <option value="ALL">All Stations (8 Mini-Grids)</option>
-            <option value="OTU-COSTAIN">OTU-COSTAIN</option>
-            <option value="ADEBAYO">ADEBAYO</option>
-            <option value="OLOYAN">OLOYAN</option>
-            <option value="SULE">SULE</option>
-            <option value="ADEWALE">ADEWALE</option>
-            <option value="MILE 13">MILE 13</option>
-            <option value="AJEGUNLE">AJEGUNLE</option>
-            <option value="ONIPANU">ONIPANU</option>
+            <option value="ALL">All Stations</option>
+            <option v-for="st in stationOptions" :key="st.stationId" :value="st.stationId">{{ st.name }}</option>
           </BaseSelect>
         </div>
 
@@ -502,6 +495,7 @@ import BaseSelect from "../base/BaseSelect.vue";
 import EChartPanel from "../EChartPanel.vue";
 import { getApi } from "../../services/api.js";
 import { useOemStore } from "../../stores/oem-store.js";
+import { fetchStationOptionsForOem } from "../../services/station-registry.mjs";
 
 export default {
   name: "PowerQualityPage",
@@ -520,6 +514,7 @@ export default {
   },
   data() {
     return {
+      stationOptions: [],
       selectedStation: "ALL",
       pollingInterval: 10000,
       pollTimer: null,
@@ -550,13 +545,13 @@ export default {
   },
   computed: {
     phaseAValue() {
-      return this.kpis.phaseA?.voltage || 228.4;
+      return this.kpis.phaseA?.voltage ?? null;
     },
     phaseBValue() {
-      return this.kpis.phaseB?.voltage || 226.1;
+      return this.kpis.phaseB?.voltage ?? null;
     },
     phaseCValue() {
-      return this.kpis.phaseC?.voltage || 230.2;
+      return this.kpis.phaseC?.voltage ?? null;
     },
     phaseAStatus() {
       return this.getVoltageThresholdInfo(this.phaseAValue).label;
@@ -596,7 +591,7 @@ export default {
     },
     voltageChartOption() {
       const times = this.timeSeries.map((t) => t.time);
-      const seriesA = this.timeSeries.map((t) => t.phaseA);
+      const seriesA = this.timeSeries.map((t) => t.phaseA ?? t.voltage ?? null);
       const seriesB = this.timeSeries.map((t) => t.phaseB);
       const seriesC = this.timeSeries.map((t) => t.phaseC);
 
@@ -612,7 +607,7 @@ export default {
           }
         },
         legend: {
-          data: ["Phase A (V)", "Phase B (V)", "Phase C (V)"],
+          data: this.timeSeries.some((t) => t.phaseA !== null && t.phaseA !== undefined) ? ["Phase A (V)", "Phase B (V)", "Phase C (V)"] : ["Mean voltage (V)"],
           bottom: 0,
           textStyle: { color: "var(--bev-color-slate-500, #64748b)" }
         },
@@ -640,7 +635,7 @@ export default {
         },
         series: [
           {
-            name: "Phase A (V)",
+            name: this.timeSeries.some((t) => t.phaseA !== null && t.phaseA !== undefined) ? "Phase A (V)" : "Mean voltage (V)",
             type: "line",
             smooth: true,
             data: seriesA,
@@ -751,6 +746,7 @@ export default {
     }
   },
   mounted() {
+    fetchStationOptionsForOem(useOemStore()?.currentOem).then((list) => { this.stationOptions = list; }).catch(() => { this.stationOptions = []; });
     this.detectActiveOem();
     this.loadTelemetry();
     this.startPolling();
@@ -825,6 +821,7 @@ export default {
       }
     },
     getVoltageThresholdInfo(volts) {
+      if (volts === null || volts === undefined) return { label: "Not reported", variant: "neutral" };
       const v = Number(volts);
       if (!Number.isFinite(v)) return { label: "Unknown", variant: "neutral" };
       if (v < 190) return { label: "Under-Voltage", variant: "warning" };
@@ -858,23 +855,25 @@ export default {
       return Math.min(Math.max(pct, 0), 100);
     },
     formatVoltage(v) {
-      return Number(v || 0).toFixed(1);
+      return v === null || v === undefined ? "—" : Number(v).toFixed(1);
     },
     formatNumber(n) {
-      return Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      if (n === null || n === undefined) return "—";
+      return Number(n).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     },
     formatFrequency(f) {
-      return Number(f || 50).toFixed(2);
+      return f === null || f === undefined ? "—" : Number(f).toFixed(2);
     },
     formatFreqDev(d) {
-      const val = Number(d || 0);
+      if (d === null || d === undefined) return "—";
+      const val = Number(d);
       return val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
     },
     formatPF(pf) {
-      return Number(pf || 0).toFixed(2);
+      return pf === null || pf === undefined ? "—" : Number(pf).toFixed(2);
     },
     formatInt(n) {
-      return Number(n || 0).toLocaleString("en-US");
+      return n === null || n === undefined ? "—" : Number(n).toLocaleString("en-US");
     },
     voltageClass(v) {
       const num = Number(v);

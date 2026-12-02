@@ -79,16 +79,12 @@ async function runTests() {
   // 1. Unit check: getSparkMeterNovaAlerts returns structured alerts
   const novaData = getSparkMeterNovaAlerts();
   assert(Array.isArray(novaData.alerts), "NOVA alerts must be an array");
-  assert(novaData.alerts.length >= 2, "Expected at least 2 NOVA alerts (degraded base station + orphaned node)");
   assert.equal(novaData.systemName, "SparkMeter NOVA");
   assert.equal(novaData.oem, "sparkmeter");
-
-  const hasDegraded = novaData.alerts.some(a => a.kind === "degraded");
-  const hasDownOrphan = novaData.alerts.some(a => a.kind === "down");
-  const hasRecovered = novaData.alerts.some(a => a.kind === "recovered");
-  assert(hasDegraded, "Expected at least 1 degraded NOVA base station alert");
-  assert(hasDownOrphan, "Expected at least 1 critical orphaned mesh meter alert");
-  assert(hasRecovered, "Expected at least 1 recovered NOVA component");
+  // No gateway telemetry source is connected: no invented outages, degradations or
+  // "recovered" entries may be raised to operators.
+  assert.equal(novaData.alerts.length, 0, "No fabricated NOVA alerts");
+  assert.equal(novaData.unavailable, true);
   console.log("✓ getSparkMeterNovaAlerts unit test passed");
 
   // 2. HTTP GET /api/notifications/gateway-health with SparkMeter OEM header
@@ -100,7 +96,7 @@ async function runTests() {
   assert.equal(sparkBody.meta?.oem, "sparkmeter");
   assert.equal(sparkBody.meta?.systemName, "SparkMeter NOVA");
   assert(Array.isArray(sparkBody.data?.data), "Alerts array present in data.data");
-  assert(sparkBody.data.data.some(a => a.system === "NOVA"), "Expected NOVA system tags on alerts");
+  assert.equal(sparkBody.data.data.length, 0, "No fabricated alerts");
   console.log("✓ HTTP /api/notifications/gateway-health correctly routes to SparkMeter NOVA status when X-Oem-Id is sparkmeter");
 
   // 3. HTTP POST /api/notifications/gateway-health/diagnose for SparkMeter Base Station
@@ -109,12 +105,10 @@ async function runTests() {
   }, {
     "x-oem-id": "sparkmeter"
   });
-  assert.equal(diagRes.status, 200, "Expected status 200 for SparkMeter Base Station ping");
-  const diagBody = diagRes.body;
-  assert.equal(diagBody.ok, true);
-  assert.equal(diagBody.result?.status, "NOVA Uplink Online");
-  assert(typeof diagBody.result?.pingLatencyMs === "number", "Expected numeric ping latency");
-  console.log("✓ HTTP /api/notifications/gateway-health/diagnose successfully pings NOVA Base Station GW-SUL-BS01");
+  assert.equal(diagRes.status, 501, "Diagnostics must not claim a result without a provider receipt");
+  assert.equal(diagRes.body.ok, false);
+  assert.equal(diagRes.body.result, null);
+  console.log("✓ HTTP /api/notifications/gateway-health/diagnose reports diagnostics unavailable instead of inventing a ping");
 
   console.log("\n=======================================================");
   console.log("🎉 ALL SPARKMETER NOVA NOTIFICATION TESTS PASSED! 🎉");

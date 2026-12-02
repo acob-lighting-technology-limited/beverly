@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue';
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, resolve(__dirname, '../..'), '');
-  const base = process.env.VITE_BATTERY_SWAP_BASE ?? (command === 'build' ? '/battery-swap/' : '/');
+  const base = process.env.VITE_PUE_BASE ?? process.env.VITE_BATTERY_SWAP_BASE ?? (command === 'build' ? '/pue/' : '/');
 
   return {
     base,
@@ -34,7 +34,7 @@ export default defineConfig(({ command, mode }) => {
     build: {
       target: 'es2022',
       sourcemap: false,
-      outDir: resolve(__dirname, '../../dist/battery-swap'),
+      outDir: resolve(__dirname, '../../dist/pue'),
       emptyOutDir: true,
     },
   };

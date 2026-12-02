@@ -293,6 +293,9 @@ export interface MeterInfo {
     sgc?: string | null;
     resolutionSource?: 'energy_account' | 'local_binding' | 'energy_low_purchase_report' | 'archived_contract_sample' | 'oem_inventory' | 'sparkmeter_live';
     liveVerified?: boolean;
+    liveVerificationFailure?: string | null;
+    tariffName?: string | null;
+    tariffRate?: { value: string; unit: string | null } | null;
     providerCreditBalance?: { value: string; currency: string } | null;
     latestReading?: Awaited<ReturnType<SparkMeterAdapter['readCustomer']>>['meters'][number]['latestReading'];
     /**
@@ -486,6 +489,8 @@ export async function lookupOemInventoryMeter(
     oemId?: string | null,
     db = adminClient,
 ): Promise<MeterInfo | null> {
+    // meterId is interpolated into PostgREST .or() filters below: refuse filter-structure characters.
+    if (!meterId || meterId.length > 64 || /[,()"'\\*%\s]/.test(meterId)) return null;
     const { data: meter, error: meterError } = await db
         .from('oem_inventory_meters')
         .select(`
@@ -555,6 +560,8 @@ export async function lookupOemInventoryMeter(
         .maybeSingle();
 
     let liveVerified = false;
+    let liveVerificationFailure: string | null = null;
+    let liveTariff: Awaited<ReturnType<SparkMeterAdapter['readTariff']>> | null = null;
     let liveCustomer: Awaited<ReturnType<SparkMeterAdapter['readCustomer']>> | null = null;
     if (installation?.status === 'active' && customer?.external_id && meterRecord.site_id) {
         try {
@@ -565,10 +572,24 @@ export async function lookupOemInventoryMeter(
                 liveCustomer = await adapter.readCustomer({ installationId: installation.id, customerId: customer.external_id });
                 liveVerified = liveCustomer.siteId === meterRecord.site_id && liveCustomer.meters.some((meter) =>
                     meter.id === meterRecord.external_id && meter.serial === meterRecord.serial);
+                if (!liveVerified) liveVerificationFailure = 'provider_inventory_mismatch';
+                const liveTariffId = liveCustomer.meters.find((meter) => meter.id === meterRecord.external_id)?.tariffId
+                    || meterRecord.tariff_id;
+                if (liveVerified && liveTariffId) {
+                    // Display metadata only; a tariff read failure must never block or alter vending.
+                    liveTariff = await adapter.readTariff({ installationId: installation.id, tariffId: String(liveTariffId) })
+                        .catch(() => null);
+                }
+            } else {
+                liveVerificationFailure = 'credentials_unsupported';
             }
-        } catch {
+        } catch (error: any) {
             liveVerified = false;
+            // Machine code only (never provider payloads or secrets) so operators can tell why verification failed.
+            liveVerificationFailure = typeof error?.code === 'string' ? error.code : 'provider_unreachable';
         }
+    } else {
+        liveVerificationFailure = 'inventory_incomplete';
     }
 
     const liveMeter = liveVerified ? liveCustomer?.meters.find((item) => item.id === meterRecord.external_id) : null;
@@ -588,6 +609,9 @@ export async function lookupOemInventoryMeter(
         latestReading: liveMeter?.latestReading ?? null,
         resolutionSource: liveVerified ? 'sparkmeter_live' : 'oem_inventory',
         liveVerified,
+        liveVerificationFailure: liveVerified ? null : liveVerificationFailure,
+        tariffName: liveTariff?.name ?? null,
+        tariffRate: liveTariff?.rate ?? null,
         oemId: detectedOemType,
         vendingStrategy: 'direct_credit',
     };

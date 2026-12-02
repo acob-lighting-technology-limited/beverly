@@ -39,6 +39,7 @@ const routes: RouteRecordRaw[] = [
     { path: '/meter-orders', name: 'meter-orders', component: () => import('../views/MeterOrders.vue'), meta: { auth: true } },
     { path: '/wallet',     name: 'wallet',   component: () => import('../views/Wallet.vue'),    meta: { auth: true } },
     { path: '/wallet/fund', name: 'fund-wallet', component: () => import('../views/FundWallet.vue'), meta: { auth: true } },
+    { path: '/appliance-payments', name: 'appliance-payments', component: () => import('../views/AppliancePayments.vue'), meta: { auth: true } },
     { path: '/wallet/funding', name: 'funding-history', component: () => import('../views/FundingHistory.vue'), meta: { auth: true } },
     { path: '/meters',      name: 'meters',      component: () => import('../views/Meters.vue'),      meta: { auth: true } },
     { path: '/usage',       name: 'usage',       component: () => import('../views/Usage.vue'),       meta: { auth: true } },

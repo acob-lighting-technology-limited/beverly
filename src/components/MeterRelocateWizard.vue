@@ -123,7 +123,7 @@
             </li>
             <li>
               <span class="check-icon">&#10003;</span>
-              <span><strong>Live Upstream Verification</strong>: Confirms live Calinmeter readback before finalizing CRM database synchronization.</span>
+              <span><strong>Live Upstream Verification</strong>: Confirms live readback from the meter's OEM before finalizing CRM database synchronization.</span>
             </li>
           </ul>
         </div>

@@ -31,7 +31,9 @@ import {
 } from '../services/token-engine.js';
 import { hashIdempotency, ledgerKey } from '../services/idempotency.js';
 import { loadInstallationCredentials } from '../services/oem-installation-credentials.js';
+import { resolveOemConfig } from '../services/oem-registry.js';
 import { SparkMeterAdapter } from './sparkmeter-adapter.js';
+import { assertSafeMeterReference } from './sparkmeter-v1.js';
 import {
     claimCommandDispatch,
     completeCommandOutcome,
@@ -209,6 +211,7 @@ export interface UniversalVendDependencies {
     readonly claimOemVendProbeFn?: typeof claimOemVendProbe;
     readonly clearOemQuotaCircuitFn?: typeof clearOemQuotaCircuit;
     readonly recordOemQuotaFailureFn?: typeof recordOemQuotaFailure;
+    readonly resolveOemConfigFn?: (oemIdOrSlug?: string) => Promise<{ vendingStrategy?: string } | null>;
     readonly adapter?: MeterOemAdapter;
     readonly adapterFactory?: (strategy: VendingStrategy, context: any) => MeterOemAdapter;
 }
@@ -254,8 +257,23 @@ export async function executeUniversalVend(
     }
 
     // Determine strategy: meter.vendingStrategy > oemId === 'sparkmeter' > 'sts_token'
-    const isSparkMeter = meter.oemId === 'sparkmeter' || meter.oemId === 'e1532892-e09d-44f9-a9cb-b99b5c9ebecf';
-    const vendingStrategy: VendingStrategy = meter.vendingStrategy ?? (isSparkMeter ? 'direct_credit' : 'sts_token');
+    // The manufacturer registry owns the strategy; never infer it from a hardcoded manufacturer ID.
+    let vendingStrategy: VendingStrategy;
+    if (meter.vendingStrategy) {
+        vendingStrategy = meter.vendingStrategy;
+    } else if (meter.oemId === 'sparkmeter') {
+        vendingStrategy = 'direct_credit';
+    } else if (meter.oemId) {
+        let config;
+        try {
+            config = await (deps.resolveOemConfigFn ?? resolveOemConfig)(meter.oemId);
+        } catch {
+            throw new VendingError('Meter manufacturer could not be verified. No purchase was started.', 'oem_registry_unavailable');
+        }
+        vendingStrategy = config?.vendingStrategy === 'direct_credit' ? 'direct_credit' : 'sts_token';
+    } else {
+        vendingStrategy = 'sts_token';
+    }
 
     // 2. Canary ceiling check for direct credit
     if (vendingStrategy === 'direct_credit' && input.enforceCanaryCeiling && input.amountMinor > 10_000) {
@@ -295,21 +313,29 @@ export async function executeUniversalVend(
         .eq('idempotency_key', idemKey)
         .maybeSingle();
 
-    if (existingPo) {
-        const po = existingPo as PurchaseOrder;
+    const replayResult = (row: unknown): UniversalVendResult => {
+        const po = row as PurchaseOrder;
         return {
             purchaseOrder: po,
             receiptId: po.receipt_id,
             token: po.token,
             units: po.units_kwh == null ? null : Number(po.units_kwh),
-            outcomeStatus: po.status === 'delivered' ? 'confirmed_success' : 'pending',
+            outcomeStatus: po.status === 'delivered' ? 'confirmed_success'
+                : po.status === 'failed' ? 'confirmed_failure'
+                    : po.status === 'delivery_pending_review' ? 'unknown' : 'pending',
             vendingStrategy,
         };
-    }
+    };
+    if (existingPo) return replayResult(existingPo);
 
     // 6. Preview purchase
     const preview = input.preview ?? await doPreview(input.amountMinor, meter.tariffId || 'RESIDENTIAL');
-    const recordedUnits = vendingStrategy === 'direct_credit' ? null : preview.units;
+    // Same model as Calinmeter: the wallet is charged gross, the OEM is credited the VAT-exclusive energy amount.
+    const providerAmountMinor = vendingStrategy === 'direct_credit' ? preview.energyAmountMinor : preview.grossAmountMinor;
+    if (!Number.isSafeInteger(providerAmountMinor) || providerAmountMinor <= 0) {
+        throw new VendingError('Energy amount after VAT is invalid. No purchase was started.', 'invalid_energy_amount');
+    }
+    const recordedUnits =vendingStrategy === 'direct_credit' ? null : preview.units;
     const isThreePhase = input.isThreePhase !== undefined ? input.isThreePhase : meter.isThreePhase === true;
     const meterType: MeterType | null = vendingStrategy === 'direct_credit' && input.isThreePhase == null && meter.isThreePhase == null
         ? null : isThreePhase ? 'three_phase' : 'single_phase';
@@ -323,19 +349,45 @@ export async function executeUniversalVend(
     let credentials: any = null;
 
     if (vendingStrategy === 'direct_credit') {
-        const { data: meterRow, error: meterErr } = await db
+        let safeMeterRef: string;
+        try {
+            safeMeterRef = assertSafeMeterReference(input.meterId);
+        } catch {
+            throw new VendingError('Meter reference is invalid', 'meter_not_found');
+        }
+        const { data: meterRows, error: meterErr } = await db
             .from('oem_inventory_meters')
             .select(`
                 external_id, customer_external_id, serial, tariff_id, meter_phase, site_id, oem_installation_id,
                 oem_installations(id, base_url, approved_hostnames, tenant_id, status, oem_id)
             `)
-            .or(`serial.eq.${input.meterId},external_id.eq.${input.meterId}`)
+            .or(`serial.eq.${safeMeterRef},external_id.eq.${safeMeterRef}`)
             .eq('status', 'active')
-            .limit(2)
-            .maybeSingle();
+            .limit(2);
 
-        if (meterErr || !meterRow || !meterRow.oem_installations) {
+        const candidates: any[] = Array.isArray(meterRows) ? meterRows : meterRows ? [meterRows] : [];
+        if (meterErr || candidates.length === 0 || !candidates[0].oem_installations) {
             throw new VendingError(`Meter ${input.meterId} not found in SparkMeter active inventory`, 'meter_not_found');
+        }
+        // The same serial under two installations/sites must never be guessed at: fail closed.
+        if (candidates.length > 1) {
+            throw new VendingError(
+                `Meter ${input.meterId} matches more than one SparkMeter inventory record`,
+                'meter_ambiguous',
+            );
+        }
+        const meterRow = candidates[0];
+
+        // Station scope must hold for the inventory record that will actually be paid, not just the lookup result.
+        if (input.vendorStationId && meterRow.site_id) {
+            try {
+                assertStationVendAllowed(input.vendorStationId, meterRow.site_id);
+            } catch (error) {
+                if (error instanceof StationVendScopeError) {
+                    throw new VendingError(error.message, error.code);
+                }
+                throw error;
+            }
         }
 
         installation = meterRow.oem_installations;
@@ -398,9 +450,9 @@ export async function executeUniversalVend(
             station_id: meter.stationId,
             tariff_id: meter.tariffId || 'RESIDENTIAL',
             amount_minor: preview.grossAmountMinor,
-            energy_amount_minor: vendingStrategy === 'direct_credit' ? null : preview.energyAmountMinor,
-            vat_amount_minor: vendingStrategy === 'direct_credit' ? null : preview.taxAmountMinor,
-            vat_rate_basis_points: vendingStrategy === 'direct_credit' ? null : preview.vatRateBasisPoints,
+            energy_amount_minor: preview.energyAmountMinor,
+            vat_amount_minor: preview.taxAmountMinor,
+            vat_rate_basis_points: preview.vatRateBasisPoints,
             units_kwh: recordedUnits,
             purchase_mode: input.mode || 'wallet',
             status: 'created',
@@ -411,6 +463,11 @@ export async function executeUniversalVend(
         .select('*')
         .single();
 
+    if (createPoErr?.code === '23505') {
+        // Concurrent duplicate submit lost the unique-key race: return the winner, never a second vend.
+        const { data: winner } = await db.from('purchase_orders').select('*').eq('idempotency_key', idemKey).maybeSingle();
+        if (winner) return replayResult(winner);
+    }
     if (createPoErr || !createdPo) {
         throw new VendingError(createPoErr?.message || 'Failed to create purchase order', 'create_order_failed');
     }
@@ -437,10 +494,20 @@ export async function executeUniversalVend(
         throw new VendingError(error.message, error.code ?? 'hold_failed');
     }
 
-    await db.from('purchase_orders').update({
+    const holdLinkResult: any = await db.from('purchase_orders').update({
         hold_id: hold.id,
         status: 'hold_active',
     }).eq('id', po.id);
+    const holdLinkErr = holdLinkResult?.error;
+    if (holdLinkErr) {
+        // Without hold_id on the order the sweeper cannot protect or reconcile it; stop before any provider call.
+        await doRelease(hold.id).catch(() => undefined);
+        await db.from('purchase_orders').update({
+            status: 'failed',
+            failure_reason: `hold_link_failed: ${holdLinkErr.message}`.slice(0, 500),
+        }).eq('id', po.id);
+        throw new VendingError('Could not link wallet hold to the purchase order', 'hold_link_failed');
+    }
     po = { ...po, hold_id: hold.id, status: 'hold_active' };
 
     // 10. Record durable OEM command & claim dispatch lease
@@ -452,16 +519,34 @@ export async function executeUniversalVend(
             commandId: po.id,
             customerId: customerExternalId,
             meterId: meterExternalId,
-            amountMinor: preview.grossAmountMinor,
+            // Provider-facing amount (what the OEM credits); reconciliation matches against this.
+            amountMinor: providerAmountMinor,
+            grossAmountMinor: preview.grossAmountMinor,
+            vatAmountMinor: preview.taxAmountMinor,
             currency: 'NGN',
             holdId: hold.id,
             vendingStrategy,
         },
     }, db);
 
-    const claim = await claimCommandDispatch(command.id, 'universal-oem-dispatcher', 300, db);
+    // Nothing has reached the provider yet, so a failed claim must free the wallet hold and close the order.
+    const abortBeforeDispatch = async (reason: string, code: string): Promise<never> => {
+        await doRelease(hold.id).catch(() => undefined);
+        await db.from('purchase_orders').update({
+            status: 'failed',
+            failure_reason: reason.slice(0, 500),
+        }).eq('id', po.id);
+        throw new VendingError(reason, code);
+    };
+
+    let claim;
+    try {
+        claim = await claimCommandDispatch(command.id, 'universal-oem-dispatcher', 300, db);
+    } catch (claimErr: any) {
+        return abortBeforeDispatch(`dispatch_claim_failed: ${claimErr?.message ?? 'unknown'}`, 'command_claim_failed');
+    }
     if (!claim.canDispatch) {
-        throw new VendingError('Command dispatch lease already claimed', 'command_already_claimed');
+        return abortBeforeDispatch('Command dispatch lease already claimed', 'command_already_claimed');
     }
 
     await db.from('purchase_orders').update({ status: 'dispatching' }).eq('id', po.id);
@@ -506,7 +591,7 @@ export async function executeUniversalVend(
         commandId: command.id,
         idempotencyKey: command.idempotency_key,
         externalMeterId: meterExternalId,
-        amountMinor: preview.grossAmountMinor,
+        amountMinor: providerAmountMinor,
         currency: 'NGN',
     };
 
@@ -516,7 +601,12 @@ export async function executeUniversalVend(
         outcome = requireVendOutcome(rawOutcome);
     } catch (err: any) {
         if (vendingStrategy === 'direct_credit') {
-            outcome = { status: 'unknown', providerReference: command.id };
+            // OemContractError is raised by the adapter's pre-flight checks (meter ownership, currency,
+            // provider customer read) before any payment POST exists, so it proves nothing was paid.
+            // Any other exception cannot be classified and stays ambiguous (hold retained).
+            outcome = err instanceof OemContractError
+                ? { status: 'confirmed_failure', reason: err.message, providerReference: command.id }
+                : { status: 'unknown', providerReference: command.id };
         } else if (err instanceof TokenEngineError && err.code === 'oem_insufficient_quota') {
             outcome = { status: 'confirmed_failure', reason: err.message, providerReference: command.id };
         } else if (err instanceof OemContractError) {
@@ -548,18 +638,37 @@ export async function executeUniversalVend(
                 createdBy: input.userId,
             });
         } catch (captureErr: any) {
+            const captureFailedState = vendingStrategy === 'direct_credit'
+                ? 'payment_processed_capture_failed'
+                : 'token_generated_needs_reconciliation';
             await db.from('purchase_orders').update({
                 token: finalToken,
                 status: 'delivery_pending_review',
-                delivery_state: 'token_generated_needs_reconciliation',
-                failure_reason: `post_token_failed: ${captureErr.message}`.slice(0, 500),
+                delivery_state: captureFailedState,
+                failure_reason: `post_${vendingStrategy === 'direct_credit' ? 'payment' : 'token'}_failed: ${captureErr.message}`.slice(0, 500),
             }).eq('id', po.id);
+            // The provider already credited the customer: surface the uncaptured wallet hold to operations.
+            await db.from('operations_exceptions').upsert([{
+                exception_key: `${vendingStrategy}-capture-failed:${command.id}`,
+                category: 'oem_command_review',
+                target_type: 'oem_command',
+                target_id: command.id,
+                severity: 'critical',
+                status: 'open',
+                details: {
+                    purchase_order_id: po.id,
+                    wallet_hold_id: hold.id,
+                    reason: 'provider_confirmed_capture_failed',
+                    vendingStrategy,
+                },
+                updated_at: new Date().toISOString(),
+            }], { onConflict: 'exception_key' });
             return {
                 purchaseOrder: {
                     ...po,
                     token: finalToken,
                     status: 'delivery_pending_review',
-                    delivery_state: 'token_generated_needs_reconciliation',
+                    delivery_state: captureFailedState,
                 },
                 receiptId: null,
                 token: finalToken,
@@ -585,7 +694,9 @@ export async function executeUniversalVend(
             ? 'payment_processed_delivery_unconfirmed'
             : 'token_generated';
 
-        const receipt = await doCreateReceipt({
+        let receipt: Awaited<ReturnType<typeof doCreateReceipt>>;
+        try {
+            receipt = await doCreateReceipt({
             purchaseOrderId: po.id,
             payload: {
                 receiptNumber: `BV-${po.id.replace(/-/g, '').slice(0, 12).toUpperCase()}`,
@@ -602,9 +713,9 @@ export async function executeUniversalVend(
                 tariffId: meter.tariffId || 'RESIDENTIAL',
                 amountMinor: preview.grossAmountMinor,
                 grossAmountMinor: preview.grossAmountMinor,
-                energyAmountMinor: vendingStrategy === 'direct_credit' ? null : preview.energyAmountMinor,
-                vatAmountMinor: vendingStrategy === 'direct_credit' ? null : preview.taxAmountMinor,
-                vatRateBasisPoints: vendingStrategy === 'direct_credit' ? null : preview.vatRateBasisPoints,
+                energyAmountMinor: preview.energyAmountMinor,
+                vatAmountMinor: preview.taxAmountMinor,
+                vatRateBasisPoints: preview.vatRateBasisPoints,
                 units: recordedUnits,
                 token: finalToken,
                 providerReference: outcome.providerReference,
@@ -612,6 +723,36 @@ export async function executeUniversalVend(
                 purchaseMode: input.mode || 'wallet',
             },
         });
+        } catch (receiptErr: any) {
+            // Provider paid and wallet captured; a receipt failure must not leave the order stuck in 'dispatching'.
+            const receiptFailedState = vendingStrategy === 'direct_credit'
+                ? 'payment_processed_receipt_failed'
+                : 'token_generated_needs_reconciliation';
+            await db.from('purchase_orders').update({
+                token: finalToken,
+                status: 'delivery_pending_review',
+                delivery_state: receiptFailedState,
+                failure_reason: `receipt_failed: ${receiptErr?.message ?? 'unknown'}`.slice(0, 500),
+            }).eq('id', po.id);
+            await db.from('operations_exceptions').upsert([{
+                exception_key: `${vendingStrategy}-receipt-failed:${command.id}`,
+                category: 'oem_command_review',
+                target_type: 'oem_command',
+                target_id: command.id,
+                severity: 'critical',
+                status: 'open',
+                details: { purchase_order_id: po.id, wallet_hold_id: hold.id, reason: 'receipt_creation_failed', vendingStrategy },
+                updated_at: new Date().toISOString(),
+            }], { onConflict: 'exception_key' });
+            return {
+                purchaseOrder: { ...po, token: finalToken, status: 'delivery_pending_review', delivery_state: receiptFailedState },
+                receiptId: null,
+                token: finalToken,
+                units: recordedUnits,
+                outcomeStatus: 'pending',
+                vendingStrategy,
+            };
+        }
 
         await db.from('purchase_orders').update({
             status: 'delivered',
@@ -660,7 +801,9 @@ export async function executeUniversalVend(
             failure_reason: reason.slice(0, 500),
         }).eq('id', po.id);
 
-        if (reason.toLowerCase().includes('quota') || reason.toLowerCase().includes('balance')) {
+        // OEM quota circuit belongs to prepaid STS vendors; SparkMeter direct credit has no such quota.
+        if (vendingStrategy === 'sts_token'
+            && (reason.toLowerCase().includes('quota') || reason.toLowerCase().includes('balance'))) {
             const publicMessage = 'OEM vending is paused while quota is restored. No wallet debit occurred.';
             await doRecordQuotaFailure(meter.oemId, publicMessage);
             throw new VendingError(publicMessage, 'oem_insufficient_quota', {

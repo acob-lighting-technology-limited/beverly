@@ -118,6 +118,7 @@ const GROUPS: Group[] = [
   ] },
   { id: 'stock', label: 'Stock', area: 'appliances', icon: ['M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z'], screens: [
     { key: 'appliance-types', to: '/appliance-types', label: 'Catalogue' },
+    { key: 'appliance-categories', to: '/appliance-categories', label: 'Categories' },
     { key: 'appliance-units', to: '/appliance-units', label: 'Units' }
   ] },
   { id: 'appliance-sales', label: 'Sales', area: 'appliances', icon: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'], screens: [{ key: 'appliance-sales', to: '/appliance-sales', label: 'Sales' }] },

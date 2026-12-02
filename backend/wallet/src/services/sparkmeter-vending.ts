@@ -149,7 +149,7 @@ export async function executeSparkMeterVend(
             status: 'created',
             idempotency_key: idemKey,
             created_by: input.userId,
-            oem_id: installation.oem_id || 'e1532892-e09d-44f9-a9cb-b99b5c9ebecf',
+            oem_id: installation.oem_id,
         })
         .select('*')
         .single();

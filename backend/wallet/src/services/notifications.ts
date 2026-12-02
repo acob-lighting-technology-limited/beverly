@@ -37,7 +37,8 @@ export type NotificationType =
     | 'refund_update'
     | 'meter_order_update'
     | 'meter_link_update'
-    | 'remote_send_update';
+    | 'remote_send_update'
+    | 'appliance_payment_due';
 
 export interface NotificationPayload {
     type: NotificationType;
@@ -70,9 +71,9 @@ const PREF_DEFAULTS: Required<PreferencesShape> = {
     // token_purchased SMS is false here because the dedicated token-SMS system
     // (sendTokenSmsToCustomer) already delivers the actual token code via SMS.
     // The notification service handles in-app + email for this event.
-    sms:    { token_purchased: false, wallet_funded: true,  login_otp: true, admin_announcement: false },
-    email:  { token_purchased: false, wallet_funded: true,  promotions: false, admin_announcement: false, kyc_update: true, dispute_update: true, payment_failed: true, refund_update: true, meter_order_update: true, meter_link_update: true },
-    in_app: { token_purchased: true,  wallet_funded: true, funding_update: true, kyc_update: true, dispute_update: true, low_balance: true, payment_failed: true, refund_update: true, meter_order_update: true, meter_link_update: true, remote_send_update: true, admin_announcement: true },
+    sms:    { token_purchased: false, wallet_funded: true,  login_otp: true, admin_announcement: false, appliance_payment_due: false },
+    email:  { token_purchased: false, wallet_funded: true,  promotions: false, admin_announcement: false, kyc_update: true, dispute_update: true, payment_failed: true, refund_update: true, meter_order_update: true, meter_link_update: true, appliance_payment_due: false },
+    in_app: { token_purchased: true,  wallet_funded: true, funding_update: true, kyc_update: true, dispute_update: true, low_balance: true, payment_failed: true, refund_update: true, meter_order_update: true, meter_link_update: true, remote_send_update: true, admin_announcement: true, appliance_payment_due: true },
 };
 
 export interface NotificationJobData {

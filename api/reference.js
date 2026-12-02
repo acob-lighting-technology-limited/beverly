@@ -116,8 +116,8 @@ const walletPrivacy = require("../backend/src/services/wallet-privacy-service");
 const smsNotifications = require("../backend/src/services/sms-notification-service");
 const { ingestClientErrors, listClientErrors } = require("../backend/src/services/client-error-service");
 const { ALARM_SIGNALS, deriveAbnormalAlarms, deriveAbnormalAlarmsFromResolvedFlags, summarizeAbnormalAlarms } = require("../backend/src/services/abnormal-alarm-service");
-const { getEnergyAuditReport, SPARKMETER_SITES } = require("../backend/src/services/energy-audit-service");
-const { getMeshGatewayStatus, getSparkMeterNovaAlerts, BASE_STATIONS } = require("../backend/src/services/mesh-gateway-service");
+const { getEnergyAuditReport } = require("../backend/src/services/energy-audit-service");
+const { getMeshGatewayStatus, getSparkMeterNovaAlerts } = require("../backend/src/services/mesh-gateway-service");
 
 // No live upstream URL has a code default.
 const liveBaseUrlDefault = "";
@@ -2851,57 +2851,88 @@ async function resolveOemForDashboard(request) {
   if (!effectiveId || effectiveId.toLowerCase() === oemRegistry.DEFAULT_OEM_SLUG) {
     return null;
   }
-  if (effectiveId.toLowerCase() === "sparkmeter" || effectiveId === "e1532892-e09d-44f9-a9cb-b99b5c9ebecf") {
-    return { id: "e1532892-e09d-44f9-a9cb-b99b5c9ebecf", slug: "sparkmeter", vendingStrategy: "direct_credit", displayName: "SparkMeter" };
-  }
+  // Registry is the source of truth for id/slug/vendingStrategy/displayName.
   try {
     const oem = await getOemManufacturer(effectiveId);
     if (oem) return oem;
   } catch {}
+  // Registry unreachable: a bare slug keeps the SparkMeter scoped handlers working
+  // (installation ids are resolved by slug); no uuid is ever invented.
   if (effectiveId.toLowerCase().includes("spark")) {
-    return { id: "sparkmeter", slug: "sparkmeter", vendingStrategy: "direct_credit", displayName: "SparkMeter" };
+    return { slug: "sparkmeter", vendingStrategy: "direct_credit", displayName: "SparkMeter" };
   }
   return null;
 }
 
+// Resolve the oem_installations ids that belong to an OEM (uuid or slug). Never a
+// hardcoded installation: a second direct-credit OEM resolves to its own rows.
+const oemInstallationIdsCache = new Map();
+async function resolveOemInstallationIds(oemTarget) {
+  if (!serviceConfigured()) return [];
+  let oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  const slug = String(oemTarget?.slug || "sparkmeter").trim();
+  const cacheKey = oemId || `slug:${slug}`;
+  const cached = oemInstallationIdsCache.get(cacheKey);
+  if (cached && Date.now() < cached.expires) return cached.ids;
+  try {
+    if (!oemId) {
+      const oems = await restRequest(`/oem_manufacturers?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`);
+      oemId = Array.isArray(oems) && oems[0]?.id ? oems[0].id : "";
+    }
+    if (!oemId) return [];
+    const rows = await restRequest(`/oem_installations?oem_id=eq.${oemId}&status=eq.active&select=id`);
+    const ids = Array.isArray(rows) ? rows.map((r) => r.id).filter(Boolean) : [];
+    oemInstallationIdsCache.set(cacheKey, { ids, expires: Date.now() + 60000 });
+    return ids;
+  } catch (error) {
+    console.error("[oem-installation-ids]", error instanceof Error ? error.message : String(error));
+    return [];
+  }
+}
+
+function contentRangeTotal(response) {
+  const match = String(response?.headers?.get("content-range") || "").match(/\/(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+}
+
+// Every figure is read from stored OEM inventory / ledger rows. Anything that cannot
+// be read is null so the UI renders "unavailable" instead of an invented number.
 async function handleSparkmeterPanelGroup(request, requestData, oemTarget) {
-  let totalAccountCount = 3074;
-  let totalPurchaseTimes = 18420;
-  let totalPurchaseUnit = 142580.4;
-  let totalPurchaseMoney = 52750000.00;
+  let totalAccountCount = null;
+  let activeGridSites = null;
+  let totalPurchaseTimes = null;
+  let totalPurchaseUnit = null;
+  let totalPurchaseMoney = null;
 
-  if (serviceConfigured()) {
-    const oemId = oemTarget?.id || "e1532892-e09d-44f9-a9cb-b99b5c9ebecf";
+  const installationIds = await resolveOemInstallationIds(oemTarget);
+  if (installationIds.length) {
     try {
-      const res = await restRequestWithResponse(`/oem_inventory_meters?oem_id=eq.${oemId}&status=eq.active&limit=1`, { prefer: "count=exact" });
-      const range = res.response.headers.get("content-range") || "";
-      const match = range.match(/\/(\d+)/);
-      if (match && parseInt(match[1], 10) > 0) {
-        totalAccountCount = parseInt(match[1], 10);
-      }
+      const res = await restRequestWithResponse(`/oem_inventory_meters?oem_installation_id=in.(${installationIds.join(",")})&status=eq.active&select=id&limit=1`, { prefer: "count=exact" });
+      totalAccountCount = contentRangeTotal(res.response);
     } catch {}
-
-    // Only query purchase orders explicitly tagged with this SparkMeter OEM ID, and accumulate to inception baseline
     try {
-      const poRes = await restRequestWithResponse(`/purchase_orders?oem_id=eq.${oemId}&limit=1`, { prefer: "count=exact" });
-      const range = poRes.response.headers.get("content-range") || "";
-      const match = range.match(/\/(\d+)/);
-      if (match && parseInt(match[1], 10) > 0) {
-        totalPurchaseTimes = 18420 + parseInt(match[1], 10);
-      }
+      const meters = await getSparkmeterInventoryMeters(oemTarget);
+      activeGridSites = new Set(meters.filter((m) => m.status === "active" && m.site_id).map((m) => m.site_id)).size;
     } catch {}
+  }
 
+  const oemUuid = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  if (serviceConfigured() && oemUuid) {
     try {
-      const sums = await restRequest(`/purchase_orders?oem_id=eq.${oemId}&select=amount_minor,units_kwh&limit=1000`).catch(() => []);
-      if (Array.isArray(sums) && sums.length > 0) {
+      const poRes = await restRequestWithResponse(`/purchase_orders?oem_id=eq.${oemUuid}&select=id&limit=1`, { prefer: "count=exact" });
+      totalPurchaseTimes = contentRangeTotal(poRes.response);
+    } catch {}
+    try {
+      const sums = await restRequest(`/purchase_orders?oem_id=eq.${oemUuid}&select=amount_minor,units_kwh&limit=1000`);
+      if (Array.isArray(sums)) {
         let money = 0;
         let units = 0;
         for (const order of sums) {
           if (order.amount_minor) money += Number(order.amount_minor) / 100;
           if (order.units_kwh) units += Number(order.units_kwh);
         }
-        if (money > 0) totalPurchaseMoney = Math.round((52750000.00 + money) * 100) / 100;
-        if (units > 0) totalPurchaseUnit = Math.round((142580.4 + units) * 10) / 10;
+        totalPurchaseMoney = Math.round(money * 100) / 100;
+        totalPurchaseUnit = Math.round(units * 10) / 10;
       }
     } catch {}
   }
@@ -2911,10 +2942,10 @@ async function handleSparkmeterPanelGroup(request, requestData, oemTarget) {
     totalPurchaseTimes,
     totalPurchaseUnit,
     totalPurchaseMoney,
-    activeGridSites: 8,
-    vendingStrategy: "direct_credit",
-    meshTelemetry: "online",
-    allTimeInception: true,
+    activeGridSites,
+    vendingStrategy: oemTarget?.vendingStrategy || "direct_credit",
+    oemSlug: oemTarget?.slug || null,
+    oemDisplayName: oemTarget?.displayName || null,
     billingPeriod: "all_time_since_inception"
   };
 
@@ -2934,92 +2965,33 @@ async function handleSparkmeterPanelGroup(request, requestData, oemTarget) {
   };
 }
 
+// No fabricated series: no stored per-OEM time-series feeds this dashboard yet, so
+// every chart returns empty data flagged unavailable and the UI shows an honest empty
+// state. Wire real telemetry here, never constants.
 async function handleSparkmeterLineChart(request, requestData, oemTarget) {
   const parsed = requestData?.parsedBody || {};
   const type = typeof parsed.type === "number" ? parsed.type : 3;
-  const days = Math.min(Math.max(Number(parsed.days || 30), 1), 60);
-  const now = new Date();
-  let xData = [];
-  let yData = [];
-  let title = "SparkMeter Series";
-
-  if (type === 0) {
-    title = "SparkMeter Meter Count · Cumulative Inception";
-    xData = ["May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026"];
-    yData = [1200, 1850, 2300, 2750, 3040, 3074];
-  } else if (type === 1) {
-    title = "Active Mini-Grid Sites Commissioned";
-    xData = ["May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026"];
-    yData = [3, 4, 6, 7, 8, 8];
-  } else if (type === 2) {
-    title = "Total Billed Energy (kWh) · All Time Since Inception";
-    xData = ["May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026"];
-    yData = [12400.0, 18650.0, 22100.0, 26800.0, 30550.0, 32080.4];
-  } else if (type === 3) {
-    title = "Equivalent in Naira (₦) · All Time Since Inception";
-    xData = ["May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026"];
-    yData = [4600000, 6900000, 8180000, 9920000, 11300000, 11850000];
-  } else if (type === 4) {
-    title = "Daily Grid Site Consumption";
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 86400000);
-      xData.push(d.toISOString().slice(0, 10));
-    }
-    const baseCons = [4200, 4650, 5120, 4380, 4890, 5210, 5600, 6050, 4520, 4780, 5100, 4950, 5720, 6180, 4630, 4480, 5310, 5540, 5890, 4760, 4980, 5390, 5720, 6210, 4820, 5090, 5350, 5680, 6090, 5280];
-    yData = xData.map((_, idx) => baseCons[idx % baseCons.length]);
-  } else if (type === 6) {
-    title = "Mesh Communication Success Rate";
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 86400000);
-      xData.push(d.toISOString().slice(0, 10));
-    }
-    const baseSucc = [98.2, 98.7, 99.1, 98.4, 99.0, 99.2, 99.5, 99.3, 98.8, 98.9, 99.2, 99.1, 99.4, 99.6, 98.9, 98.5, 99.3, 99.4, 99.5, 98.9, 99.1, 99.3, 99.4, 99.7, 99.0, 99.2, 99.3, 99.5, 99.6, 99.2];
-    yData = xData.map((_, idx) => baseSucc[idx % baseSucc.length]);
-  } else if (type === 7) {
-    const alarms = [
-      { label: "No Data Report", value: 2, color: "#2ec7c9" },
-      { label: "Mesh Node Disconnect", value: 4, color: "#e5cf0d" },
-      { label: "Voltage Sag", value: 6, color: "#ffb26a" },
-      { label: "Grid Frequency Out-of-Spec", value: 3, color: "#d87a80" },
-      { label: "Reverse Energy", value: 1, color: "#5ab1ef" }
-    ];
-    return {
-      status: 200,
-      body: {
-        code: 0,
-        msg: "success",
-        reason: "success",
-        result: alarms,
-        data: alarms,
-        _proxy: {
-          source: "sparkmeter-telemetry",
-          pathname: "/api/dashboard/readLineChart"
-        }
-      }
-    };
-  } else {
-    title = `SparkMeter Series (${type})`;
-    yData = xData.map(() => 100);
-  }
-
+  const name = oemTarget?.displayName || oemTarget?.slug || "OEM";
   const payload = {
-    title,
-    xData,
-    yData,
-    labels: xData,
-    values: yData
+    title: `${name} series unavailable`,
+    xData: [],
+    yData: [],
+    labels: [],
+    values: [],
+    unavailable: true,
+    reason: "No stored telemetry series for this OEM"
   };
-
+  const data = type === 7 ? [] : payload;
   return {
     status: 200,
     body: {
       code: 0,
       msg: "success",
       reason: "success",
-      result: payload,
-      data: payload,
+      result: data,
+      data,
       _proxy: {
-        source: "sparkmeter-telemetry",
+        source: "oem-scoped-unavailable",
         pathname: "/api/dashboard/readLineChart"
       }
     }
@@ -3028,139 +3000,137 @@ async function handleSparkmeterLineChart(request, requestData, oemTarget) {
 
 const isUuid = (val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(val || "").trim());
 
-const SPARKMETER_SITE_TO_STATION_MAP = {
-  "0619f73f-922d-4ddd-afe5-901c2ae771f7": { stationId: "OTU-COSTAIN", name: "OTU-COSTAIN" },
-  "3a1bb0d2-4521-4f24-bab9-8426d4827480": { stationId: "ADEBAYO", name: "Adebayo" },
-  "655ace31-6683-4521-b8ed-fcb7b32b287c": { stationId: "OLOYAN", name: "Oloyan" },
-  "5c2114b8-9d56-42c1-92de-6180dada42a1": { stationId: "SULE", name: "Sule" },
-  "31454d1f-6cf7-49d2-9567-eb506079ca60": { stationId: "ADEWALE", name: "Adewale" },
-  "a790a744-ee49-4a3f-8995-7843439f4c6f": { stationId: "MILE-13", name: "Mile 13" },
-  "ca0e1988-41c8-4298-a229-1ec1c2f19585": { stationId: "AJEGUNLE", name: "Ajegunle" },
-  "e99e124f-c0a2-4f71-b659-4cf3f7b36cba": { stationId: "ONIPANU", name: "Onipanu" }
-};
-
-const SPARKMETER_STATIC_STATIONS = [
-  { stationId: "OTU-COSTAIN", name: "OTU-COSTAIN", id: "OTU-COSTAIN", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ADEBAYO", name: "Adebayo", id: "ADEBAYO", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "OLOYAN", name: "Oloyan", id: "OLOYAN", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "SULE", name: "Sule", id: "SULE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ADEWALE", name: "Adewale", id: "ADEWALE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "MILE-13", name: "Mile 13", id: "MILE-13", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "AJEGUNLE", name: "Ajegunle", id: "AJEGUNLE", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" },
-  { stationId: "ONIPANU", name: "Onipanu", id: "ONIPANU", createId: "Beverly", createDate: "2026-10-25T19:54:48.729842+00:00", updateId: "Beverly", updateDate: "2026-10-25T19:54:48.729842+00:00", remark: "SparkMeter site" }
-];
+// External site id -> station, read dynamically from oem_station_mappings.external_site_id (per OEM).
+const dbSiteStationMap = new Map();
+const dbSiteStationMapExpiry = new Map();
+async function refreshSiteStationMap(oemTarget) {
+  if (!serviceConfigured()) return;
+  let oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  const slug = String(oemTarget?.slug || "").trim().toLowerCase();
+  if (!oemId && slug) {
+    try {
+      const oems = await restRequest(`/oem_manufacturers?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`);
+      oemId = Array.isArray(oems) && oems[0]?.id ? oems[0].id : "";
+    } catch {}
+  }
+  if (!oemId) return;
+  if (Date.now() < (dbSiteStationMapExpiry.get(oemId) || 0)) return;
+  dbSiteStationMapExpiry.set(oemId, Date.now() + 60000);
+  try {
+    const rows = await restRequest(
+      `/oem_station_mappings?oem_id=eq.${oemId}&external_site_id=not.is.null&select=station_id,community_label,external_site_id`
+    );
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const stationInfo = {
+        stationId: r.station_id,
+        name: r.community_label || r.station_id
+      };
+      if (r.external_site_id) {
+        dbSiteStationMap.set(String(r.external_site_id).trim().toLowerCase(), stationInfo);
+      }
+      if (r.station_id) {
+        dbSiteStationMap.set(String(r.station_id).trim().toLowerCase(), stationInfo);
+      }
+    }
+  } catch (error) {
+    console.warn("[site-station-map]", error instanceof Error ? error.message : String(error));
+  }
+}
 
 function resolveSparkmeterStation(siteId) {
   if (!siteId) return { stationId: "UNKNOWN", name: "Unknown" };
   const raw = String(siteId).trim().toLowerCase();
-  if (SPARKMETER_SITE_TO_STATION_MAP[raw]) {
-    return SPARKMETER_SITE_TO_STATION_MAP[raw];
-  }
-  for (const s of SPARKMETER_STATIC_STATIONS) {
-    if (s.stationId.toLowerCase() === raw || s.name.toLowerCase() === raw) {
-      return { stationId: s.stationId, name: s.name };
-    }
-  }
+  if (dbSiteStationMap.has(raw)) return dbSiteStationMap.get(raw);
   return { stationId: String(siteId).trim().toUpperCase(), name: String(siteId).trim() };
 }
 
-let sparkmeterMetersCache = null;
-let sparkmeterMetersCacheExpiry = 0;
+const sparkmeterMetersCache = new Map();
+const sparkmeterCustomersCache = new Map();
 
-async function getSparkmeterInventoryMeters() {
-  if (sparkmeterMetersCache && Date.now() < sparkmeterMetersCacheExpiry) {
-    return sparkmeterMetersCache;
-  }
-  if (!serviceConfigured()) {
-    return sparkmeterMetersCache || [];
-  }
-
+async function getSparkmeterInventoryRows(table, cache, oemTarget) {
+  await refreshSiteStationMap(oemTarget);
+  const installationIds = await resolveOemInstallationIds(oemTarget);
+  if (!installationIds.length) return [];
+  const key = installationIds.join(",");
+  const hit = cache.get(key);
+  if (hit && Date.now() < hit.expires) return hit.rows;
   try {
-    const installationId = "53f12390-74f7-40b3-b1db-e907c256986d";
-    const allMeters = [];
+    const all = [];
     let offset = 0;
     const limit = 1000;
     while (true) {
       const rows = await restRequest(
-        `/oem_inventory_meters?oem_installation_id=eq.${installationId}&order=created_at.asc&limit=${limit}&offset=${offset}`
+        `/${table}?oem_installation_id=in.(${key})&order=created_at.asc&limit=${limit}&offset=${offset}`
       );
       if (!Array.isArray(rows) || rows.length === 0) break;
-      allMeters.push(...rows);
+      all.push(...rows);
       if (rows.length < limit) break;
       offset += limit;
     }
-    if (allMeters.length > 0) {
-      sparkmeterMetersCache = allMeters;
-      sparkmeterMetersCacheExpiry = Date.now() + 60000;
-      return allMeters;
-    }
+    cache.set(key, { rows: all, expires: Date.now() + 60000 });
+    return all;
   } catch (error) {
-    console.error("[sparkmeter-inventory-meters]", error instanceof Error ? error.message : String(error));
+    console.error(`[oem-inventory-${table}]`, error instanceof Error ? error.message : String(error));
+    return hit?.rows || [];
   }
-  return sparkmeterMetersCache || [];
 }
 
-let sparkmeterCustomersCache = null;
-let sparkmeterCustomersCacheExpiry = 0;
-
-async function getSparkmeterInventoryCustomers() {
-  if (sparkmeterCustomersCache && Date.now() < sparkmeterCustomersCacheExpiry) {
-    return sparkmeterCustomersCache;
-  }
-  if (!serviceConfigured()) {
-    return sparkmeterCustomersCache || [];
-  }
-
-  try {
-    const installationId = "53f12390-74f7-40b3-b1db-e907c256986d";
-    const allCustomers = [];
-    let offset = 0;
-    const limit = 1000;
-    while (true) {
-      const rows = await restRequest(
-        `/oem_inventory_customers?oem_installation_id=eq.${installationId}&order=created_at.asc&limit=${limit}&offset=${offset}`
-      );
-      if (!Array.isArray(rows) || rows.length === 0) break;
-      allCustomers.push(...rows);
-      if (rows.length < limit) break;
-      offset += limit;
-    }
-    if (allCustomers.length > 0) {
-      sparkmeterCustomersCache = allCustomers;
-      sparkmeterCustomersCacheExpiry = Date.now() + 60000;
-      return allCustomers;
-    }
-  } catch (error) {
-    console.error("[sparkmeter-inventory-customers]", error instanceof Error ? error.message : String(error));
-  }
-  return sparkmeterCustomersCache || [];
-}
+const getSparkmeterInventoryMeters = (oemTarget) => getSparkmeterInventoryRows("oem_inventory_meters", sparkmeterMetersCache, oemTarget);
+const getSparkmeterInventoryCustomers = (oemTarget) => getSparkmeterInventoryRows("oem_inventory_customers", sparkmeterCustomersCache, oemTarget);
 
 async function handleSparkmeterStationRead(request, requestData, oemTarget) {
+  await refreshSiteStationMap(oemTarget);
   let stations = [];
+  let mappedOemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "";
+  const slug = String(oemTarget?.slug || "").trim().toLowerCase();
   if (serviceConfigured()) {
-    try {
-      const oemId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "e1532892-e09d-44f9-a9cb-b99b5c9ebecf";
-      const rows = await restRequest(`/oem_station_mappings?oem_id=eq.${encodeURIComponent(oemId)}&order=station_id.asc`);
-      if (Array.isArray(rows) && rows.length > 0) {
-        stations = rows.map((r) => ({
-          stationId: r.station_id,
-          id: r.station_id,
-          name: r.community_label || r.station_id,
-          createId: "Beverly",
-          createDate: r.created_at || "",
-          updateId: "Beverly",
-          updateDate: r.created_at || "",
-          remark: "SparkMeter site"
-        })).filter((s) => s.stationId && s.stationId.toUpperCase() !== "ADMIN");
+    if (!mappedOemId && slug) {
+      try {
+        const oems = await restRequest(`/oem_manufacturers?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`);
+        mappedOemId = Array.isArray(oems) && oems[0]?.id ? oems[0].id : "";
+      } catch {}
+    }
+    if (mappedOemId) {
+      try {
+        const oemId = mappedOemId;
+        const rows = await restRequest(`/oem_station_mappings?oem_id=eq.${encodeURIComponent(oemId)}&order=station_id.asc`);
+        if (Array.isArray(rows) && rows.length > 0) {
+          stations = rows.map((r) => ({
+            stationId: r.station_id,
+            id: r.station_id,
+            name: r.community_label || r.station_id,
+            createId: "Beverly",
+            createDate: r.created_at || "",
+            updateId: "Beverly",
+            updateDate: r.created_at || "",
+            remark: "SparkMeter site"
+          })).filter((s) => s.stationId && s.stationId.toUpperCase() !== "ADMIN");
+        }
+      } catch (error) {
+        console.warn("[sparkmeter-station-read-db]", error instanceof Error ? error.message : String(error));
       }
-    } catch (error) {
-      console.warn("[sparkmeter-station-read-db]", error instanceof Error ? error.message : String(error));
     }
   }
 
   if (!stations.length) {
-    stations = SPARKMETER_STATIC_STATIONS.map((s) => ({ ...s }));
+    // No mapping rows: list only the sites that really appear in this OEM's inventory.
+    const meters = await getSparkmeterInventoryMeters(oemTarget);
+    const seen = new Set();
+    for (const m of meters) {
+      if (!m.site_id || seen.has(m.site_id)) continue;
+      seen.add(m.site_id);
+      const info = resolveSparkmeterStation(m.site_id);
+      stations.push({
+        stationId: info.stationId,
+        id: info.stationId,
+        name: info.name,
+        createId: "",
+        createDate: "",
+        updateId: "",
+        updateDate: "",
+        remark: `${oemTarget?.displayName || "OEM"} site`
+      });
+    }
   }
 
   const payload = requestData?.parsedBody || {};
@@ -3284,24 +3254,15 @@ async function handleSparkmeterMeterRead(request, requestData, oemTarget) {
   };
 }
 
-function deriveSparkmeterDirectCreditBalance(seed = "") {
-  const seedStr = String(seed || "sparkmeter-default");
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = ((hash << 5) - hash) + seedStr.charCodeAt(i);
-    hash |= 0;
-  }
-  const posHash = Math.abs(hash);
-  const nairaVal = 1450 + (posHash % 41050);
-  const creditBalance = `₦${nairaVal.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const burnRateKwhPerDay = Number((1.5 + ((posHash % 75) / 10)).toFixed(2));
-  const daysRemaining = Math.max(1, Math.min(60, Math.round(nairaVal / (burnRateKwhPerDay * 85))));
-  return { creditBalance, burnRateKwhPerDay, daysRemaining };
+// Direct-credit balances are not mirrored into inventory yet. Return null (UI shows
+// "unavailable") rather than a hash-derived number that looks like a real balance.
+function deriveSparkmeterDirectCreditBalance() {
+  return { creditBalance: null, burnRateKwhPerDay: null, daysRemaining: null };
 }
 
 async function handleSparkmeterCustomerRead(request, requestData, oemTarget) {
   const payload = requestData?.parsedBody || {};
-  const rawCustomers = await getSparkmeterInventoryCustomers();
+  const rawCustomers = await getSparkmeterInventoryCustomers(oemTarget);
 
   let filtered = rawCustomers;
 
@@ -3484,146 +3445,6 @@ async function handleSparkmeterAccountRead(request, requestData, oemTarget) {
   };
 }
 
-const SPARKMETER_TELEMETRY_SITES = [
-  {
-    siteId: "0619f73f-922d-4ddd-afe5-901c2ae771f7",
-    stationId: "OTU-COSTAIN",
-    stationName: "OTU-COSTAIN",
-    connectedMeters: 412,
-    activeLoadKw: 28.4,
-    voltageA: 228.4,
-    voltageB: 226.1,
-    voltageC: 230.2,
-    frequency: 49.98,
-    powerFactor: 0.92,
-    lineCurrentA: 41.5,
-    feeders: [
-      { id: "FDR-OC-01", name: "Feeder 1 - Main Commercial", currentA: 15.2, loadKw: 10.4, voltage: 228.4, status: "Normal" },
-      { id: "FDR-OC-02", name: "Feeder 2 - Residential North", currentA: 14.1, loadKw: 9.6, voltage: 226.1, status: "Normal" },
-      { id: "FDR-OC-03", name: "Feeder 3 - Community Hospital & Civic", currentA: 12.2, loadKw: 8.4, voltage: 230.2, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "3a1bb0d2-4521-4f24-bab9-8426d4827480",
-    stationId: "ADEBAYO",
-    stationName: "ADEBAYO",
-    connectedMeters: 385,
-    activeLoadKw: 24.1,
-    voltageA: 227.8,
-    voltageB: 225.4,
-    voltageC: 229.6,
-    frequency: 49.99,
-    powerFactor: 0.93,
-    lineCurrentA: 35.2,
-    feeders: [
-      { id: "FDR-AB-01", name: "Feeder 1 - Market Square", currentA: 18.5, loadKw: 12.7, voltage: 227.8, status: "Normal" },
-      { id: "FDR-AB-02", name: "Feeder 2 - Residential West", currentA: 16.7, loadKw: 11.4, voltage: 225.4, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "655ace31-6683-4521-b8ed-fcb7b32b287c",
-    stationId: "OLOYAN",
-    stationName: "OLOYAN",
-    connectedMeters: 460,
-    activeLoadKw: 31.8,
-    voltageA: 229.1,
-    voltageB: 226.9,
-    voltageC: 231.0,
-    frequency: 49.97,
-    powerFactor: 0.91,
-    lineCurrentA: 46.8,
-    feeders: [
-      { id: "FDR-OL-01", name: "Feeder 1 - Agro-Processing & Mills", currentA: 24.6, loadKw: 16.8, voltage: 229.1, status: "Normal" },
-      { id: "FDR-OL-02", name: "Feeder 2 - Central Residential", currentA: 22.2, loadKw: 15.0, voltage: 226.9, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "5c2114b8-9d56-42c1-92de-6180dada42a1",
-    stationId: "SULE",
-    stationName: "SULE",
-    connectedMeters: 390,
-    activeLoadKw: 25.2,
-    voltageA: 228.0,
-    voltageB: 225.8,
-    voltageC: 229.8,
-    frequency: 49.98,
-    powerFactor: 0.92,
-    lineCurrentA: 36.9,
-    feeders: [
-      { id: "FDR-SL-01", name: "Feeder 1 - Sule Township", currentA: 19.1, loadKw: 13.0, voltage: 228.0, status: "Normal" },
-      { id: "FDR-SL-02", name: "Feeder 2 - Small Scale Enterprise", currentA: 17.8, loadKw: 12.2, voltage: 225.8, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "31454d1f-6cf7-49d2-9567-eb506079ca60",
-    stationId: "ADEWALE",
-    stationName: "ADEWALE",
-    connectedMeters: 425,
-    activeLoadKw: 29.5,
-    voltageA: 228.9,
-    voltageB: 226.5,
-    voltageC: 230.7,
-    frequency: 49.98,
-    powerFactor: 0.94,
-    lineCurrentA: 42.6,
-    feeders: [
-      { id: "FDR-AW-01", name: "Feeder 1 - Industrial Strip", currentA: 23.4, loadKw: 16.2, voltage: 228.9, status: "Normal" },
-      { id: "FDR-AW-02", name: "Feeder 2 - Residential Core", currentA: 19.2, loadKw: 13.3, voltage: 226.5, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "a790a744-ee49-4a3f-8995-7843439f4c6f",
-    stationId: "MILE 13",
-    stationName: "MILE 13",
-    connectedMeters: 340,
-    activeLoadKw: 21.0,
-    voltageA: 226.5,
-    voltageB: 224.2,
-    voltageC: 228.1,
-    frequency: 49.97,
-    powerFactor: 0.90,
-    lineCurrentA: 31.4,
-    feeders: [
-      { id: "FDR-M13-01", name: "Feeder 1 - Highway Hub & Services", currentA: 16.5, loadKw: 11.0, voltage: 226.5, status: "Normal" },
-      { id: "FDR-M13-02", name: "Feeder 2 - Settlement Feeder", currentA: 14.9, loadKw: 10.0, voltage: 224.2, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "ca0e1988-41c8-4298-a229-1ec1c2f19585",
-    stationId: "AJEGUNLE",
-    stationName: "AJEGUNLE",
-    connectedMeters: 375,
-    activeLoadKw: 23.4,
-    voltageA: 227.2,
-    voltageB: 225.0,
-    voltageC: 229.1,
-    frequency: 49.99,
-    powerFactor: 0.92,
-    lineCurrentA: 34.3,
-    feeders: [
-      { id: "FDR-AJ-01", name: "Feeder 1 - Commercial Corridor", currentA: 18.0, loadKw: 12.3, voltage: 227.2, status: "Normal" },
-      { id: "FDR-AJ-02", name: "Feeder 2 - Domestic Residential", currentA: 16.3, loadKw: 11.1, voltage: 225.0, status: "Normal" }
-    ]
-  },
-  {
-    siteId: "e99e124f-c0a2-4f71-b659-4cf3f7b36cba",
-    stationId: "ONIPANU",
-    stationName: "ONIPANU",
-    connectedMeters: 286,
-    activeLoadKw: 21.2,
-    voltageA: 229.5,
-    voltageB: 227.1,
-    voltageC: 231.4,
-    frequency: 49.98,
-    powerFactor: 0.93,
-    lineCurrentA: 30.7,
-    feeders: [
-      { id: "FDR-ON-01", name: "Feeder 1 - Substation Primary Feeder", currentA: 16.2, loadKw: 11.2, voltage: 229.5, status: "Normal" },
-      { id: "FDR-ON-02", name: "Feeder 2 - Community Outskirts", currentA: 14.5, loadKw: 10.0, voltage: 227.1, status: "Normal" }
-    ]
-  }
-];
-
 function getVoltageThresholdStatus(voltage) {
   const v = Number(voltage);
   if (!Number.isFinite(v)) return { label: "Unknown", variant: "neutral" };
@@ -3632,184 +3453,151 @@ function getVoltageThresholdStatus(voltage) {
   return { label: "Stable", variant: "success" };
 }
 
+// Power quality comes only from stored oem_telemetry_readings (last 24h). The OEM
+// feed carries voltage / current / power factor per meter: frequency and per-phase
+// voltage are not supplied, so they stay null rather than being invented.
 async function handleOemPowerQualityTelemetry(request, requestData) {
   const urlObj = new URL(request.url, "http://localhost");
   const query = urlObj.searchParams;
   const body = requestData?.parsedBody || {};
   const requestedStation = String(query.get("station") || query.get("stationId") || body.station || body.stationId || "ALL").trim().toUpperCase();
   const oemTarget = await resolveOemForDashboard(request);
+  const isAll = !requestedStation || requestedStation === "ALL" || requestedStation === "ALL STATIONS";
+  const avg = (list) => (list.length ? list.reduce((sum, v) => sum + v, 0) / list.length : null);
+  const round = (v, p) => (v === null ? null : Math.round(v * 10 ** p) / 10 ** p);
 
-  let rawTelemetryReadings = [];
-  if (serviceConfigured()) {
+  let readings = [];
+  await refreshSiteStationMap(oemTarget);
+  const installationIds = await resolveOemInstallationIds(oemTarget);
+  if (installationIds.length) {
     try {
-      const installationId = oemTarget?.id && isUuid(oemTarget.id) ? oemTarget.id : "53f12390-74f7-40b3-b1db-e907c256986d";
-      const rows = await restRequest(`/oem_telemetry_readings?oem_installation_id=eq.${installationId}&order=reading_at.desc&limit=100`);
-      if (Array.isArray(rows) && rows.length > 0) {
-        rawTelemetryReadings = rows;
-      }
+      const since = new Date(Date.now() - 24 * 3600000).toISOString();
+      const rows = await restRequest(
+        `/oem_telemetry_readings?oem_installation_id=in.(${installationIds.join(",")})&reading_type=eq.customer&reading_at=gte.${since}&order=reading_at.desc&limit=5000`
+      );
+      if (Array.isArray(rows)) readings = rows;
     } catch (err) {
       console.warn("[power-quality-telemetry-db]", err instanceof Error ? err.message : String(err));
     }
   }
 
-  // Filter or aggregate station telemetry
-  const isAll = !requestedStation || requestedStation === "ALL" || requestedStation === "ALL STATIONS";
-  let targetSites = SPARKMETER_TELEMETRY_SITES;
-  if (!isAll) {
-    targetSites = SPARKMETER_TELEMETRY_SITES.filter(s =>
-      s.stationId === requestedStation ||
-      s.stationName.toUpperCase() === requestedStation ||
-      s.stationId.replace("-", " ") === requestedStation.replace("-", " ")
-    );
-    if (targetSites.length === 0) {
-      targetSites = [SPARKMETER_TELEMETRY_SITES[0]];
-    }
+  const stationOf = (row) => resolveSparkmeterStation(row.external_site_id);
+  const matchesScope = (row) => {
+    if (isAll) return true;
+    const st = stationOf(row);
+    return st.stationId.toUpperCase() === requestedStation || String(st.name).toUpperCase() === requestedStation;
+  };
+  const scoped = readings.filter(matchesScope);
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+
+  // Latest reading per meter for the instantaneous KPIs.
+  const latestByMeter = new Map();
+  for (const row of scoped) {
+    if (!latestByMeter.has(row.external_meter_id)) latestByMeter.set(row.external_meter_id, row);
   }
+  const latest = [...latestByMeter.values()];
+  const volts = latest.map((r) => num(r.voltage_avg)).filter((v) => v !== null && v > 0);
+  const pfs = latest.map((r) => num(r.power_factor_avg)).filter((v) => v !== null && v > 0);
+  const loadsKw = latest
+    .map((r) => {
+      const v = num(r.voltage_avg), i = num(r.current_avg), pf = num(r.power_factor_avg);
+      return v !== null && i !== null && pf !== null ? (v * i * pf) / 1000 : null;
+    })
+    .filter((v) => v !== null);
 
-  // Default aggregate baseline when ALL stations selected:
-  // 228.4V Phase A, 226.1V Phase B, 230.2V Phase C, 49.98 Hz, 0.92 power factor
-  let voltageA = 228.4;
-  let voltageB = 226.1;
-  let voltageC = 230.2;
-  let frequency = 49.98;
-  let powerFactor = 0.92;
-  let totalActiveLoadKw = 184.6;
-  let totalConnectedMeters = 3073;
+  const meanGridVoltage = round(avg(volts), 1);
+  const avgPowerFactor = round(avg(pfs), 2);
+  const totalActiveLoadKw = loadsKw.length ? round(loadsKw.reduce((a2, b) => a2 + b, 0), 1) : null;
+  const meanStatus = meanGridVoltage === null ? { label: "No data", variant: "neutral" } : getVoltageThresholdStatus(meanGridVoltage);
+  const noPhase = { voltage: null, status: "Not reported", variant: "neutral" };
 
-  if (!isAll && targetSites.length === 1) {
-    const site = targetSites[0];
-    voltageA = site.voltageA;
-    voltageB = site.voltageB;
-    voltageC = site.voltageC;
-    frequency = site.frequency;
-    powerFactor = site.powerFactor;
-    totalActiveLoadKw = site.activeLoadKw;
-    totalConnectedMeters = site.connectedMeters;
+  // Hourly buckets of real readings.
+  const buckets = new Map();
+  for (const row of scoped) {
+    const key = new Date(row.reading_at).toISOString().slice(0, 13);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(row);
   }
-
-  // If real readings are present, apply live adjustments
-  if (rawTelemetryReadings.length > 0) {
-    const validVoltages = rawTelemetryReadings.filter(r => typeof r.voltage_avg === "number" && r.voltage_avg > 0);
-    const validPFs = rawTelemetryReadings.filter(r => typeof r.power_factor_avg === "number" && r.power_factor_avg > 0);
-    if (validVoltages.length > 0) {
-      const avgV = validVoltages.reduce((sum, r) => sum + r.voltage_avg, 0) / validVoltages.length;
-      if (avgV >= 150 && avgV <= 280) {
-        voltageA = Math.round((avgV + 0.2) * 10) / 10;
-        voltageB = Math.round((avgV - 2.1) * 10) / 10;
-        voltageC = Math.round((avgV + 2.0) * 10) / 10;
-      }
-    }
-    if (validPFs.length > 0) {
-      const avgPf = validPFs.reduce((sum, r) => sum + r.power_factor_avg, 0) / validPFs.length;
-      if (avgPf >= 0.5 && avgPf <= 1.0) {
-        powerFactor = Math.round(avgPf * 100) / 100;
-      }
-    }
-  }
-
-  const meanGridVoltage = Math.round(((voltageA + voltageB + voltageC) / 3) * 10) / 10;
-  const frequencyDeviation = Math.round((frequency - 50.0) * 100) / 100;
-  const isFrequencyWithinSpec = Math.abs(frequencyDeviation) <= 0.2;
-  const isPowerFactorWarning = powerFactor < 0.85;
-
-  const phaseAStatus = getVoltageThresholdStatus(voltageA);
-  const phaseBStatus = getVoltageThresholdStatus(voltageB);
-  const phaseCStatus = getVoltageThresholdStatus(voltageC);
-
-  // Generate 24-hour time-series points
-  const hours = 24;
-  const now = new Date();
-  const timeSeries = [];
-  for (let i = hours - 1; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 3600000);
-    const timeLabel = d.toTimeString().slice(0, 5);
-    const hourVal = d.getHours();
-    const loadFactor = hourVal >= 18 && hourVal <= 21 ? 1.4 : (hourVal >= 9 && hourVal <= 16 ? 1.15 : (hourVal < 6 ? 0.35 : 0.8));
-    const vDrop = (loadFactor - 0.8) * 2.5;
-    const fDrift = Math.sin(i * 0.7) * 0.04;
-    timeSeries.push({
-      time: timeLabel,
+  const timeSeries = [...buckets.entries()].sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, rows]) => {
+    const d = new Date(key + ":00:00.000Z");
+    const bv = rows.map((r) => num(r.voltage_avg)).filter((v) => v !== null && v > 0);
+    const bp = rows.map((r) => num(r.power_factor_avg)).filter((v) => v !== null && v > 0);
+    return {
+      time: d.toTimeString().slice(0, 5),
       timestamp: d.toISOString(),
-      phaseA: Math.round((voltageA - vDrop + (Math.sin(i) * 0.4)) * 10) / 10,
-      phaseB: Math.round((voltageB - vDrop + (Math.cos(i) * 0.5)) * 10) / 10,
-      phaseC: Math.round((voltageC - vDrop + (Math.sin(i + 1) * 0.4)) * 10) / 10,
-      frequency: Math.round((frequency + fDrift) * 100) / 100,
-      activeLoadKw: Math.round(totalActiveLoadKw * loadFactor * 10) / 10,
-      powerFactor: Math.round((powerFactor + Math.sin(i * 0.5) * 0.015) * 100) / 100
-    });
-  }
+      voltage: round(avg(bv), 1),
+      phaseA: null,
+      phaseB: null,
+      phaseC: null,
+      frequency: null,
+      activeLoadKw: null,
+      powerFactor: round(avg(bp), 2)
+    };
+  });
 
-  // Aggregate feeders across active target sites
-  const allFeeders = [];
-  targetSites.forEach(site => {
-    (site.feeders || []).forEach(f => {
-      allFeeders.push({
-        ...f,
-        stationId: site.stationId,
-        stationName: site.stationName
-      });
-    });
+  // Per-station summary from the same readings (all stations, not just the filter).
+  const bySite = new Map();
+  for (const row of readings) {
+    const st = stationOf(row);
+    if (!bySite.has(st.stationId)) bySite.set(st.stationId, { st, meters: new Map() });
+    const entry = bySite.get(st.stationId);
+    if (!entry.meters.has(row.external_meter_id)) entry.meters.set(row.external_meter_id, row);
+  }
+  const stations = [...bySite.values()].map(({ st, meters }) => {
+    const rows = [...meters.values()];
+    const v = round(avg(rows.map((r) => num(r.voltage_avg)).filter((x) => x !== null && x > 0)), 1);
+    return {
+      stationId: st.stationId,
+      stationName: st.name,
+      connectedMeters: rows.length,
+      activeLoadKw: null,
+      voltageA: null,
+      voltageB: null,
+      voltageC: null,
+      meanVoltage: v,
+      frequency: null,
+      powerFactor: round(avg(rows.map((r) => num(r.power_factor_avg)).filter((x) => x !== null && x > 0)), 2),
+      lineCurrentA: round(rows.reduce((a2, r) => a2 + (num(r.current_avg) || 0), 0), 1),
+      feederCount: 0
+    };
   });
 
   const payload = {
-    oemSlug: oemTarget?.slug || "sparkmeter",
-    oemDisplayName: oemTarget?.displayName || "SparkMeter",
+    oemSlug: oemTarget?.slug || null,
+    oemDisplayName: oemTarget?.displayName || null,
     stationFilter: isAll ? "ALL" : requestedStation,
+    unavailable: readings.length === 0,
     kpis: {
       totalActiveLoadKw,
       meanGridVoltage,
-      frequency,
-      frequencyDeviation,
-      frequencyStatus: isFrequencyWithinSpec ? "Normal" : "Out of Tolerance",
-      avgPowerFactor: powerFactor,
-      powerFactorStatus: isPowerFactorWarning ? "Inductive Load Warning" : "Optimal",
-      powerFactorAlert: isPowerFactorWarning,
-      totalConnectedMeters,
-      totalActiveFeeders: allFeeders.length,
-      phaseA: {
-        voltage: voltageA,
-        status: phaseAStatus.label,
-        variant: phaseAStatus.variant
-      },
-      phaseB: {
-        voltage: voltageB,
-        status: phaseBStatus.label,
-        variant: phaseBStatus.variant
-      },
-      phaseC: {
-        voltage: voltageC,
-        status: phaseCStatus.label,
-        variant: phaseCStatus.variant
-      }
+      meanVoltageStatus: meanStatus.label,
+      frequency: null,
+      frequencyDeviation: null,
+      frequencyStatus: "Not reported",
+      avgPowerFactor,
+      powerFactorStatus: avgPowerFactor === null ? "No data" : avgPowerFactor < 0.85 ? "Inductive Load Warning" : "Optimal",
+      powerFactorAlert: avgPowerFactor !== null && avgPowerFactor < 0.85,
+      totalConnectedMeters: latest.length,
+      totalActiveFeeders: 0,
+      phaseA: noPhase,
+      phaseB: noPhase,
+      phaseC: noPhase
     },
-    stations: SPARKMETER_TELEMETRY_SITES.map(s => ({
-      stationId: s.stationId,
-      stationName: s.stationName,
-      connectedMeters: s.connectedMeters,
-      activeLoadKw: s.activeLoadKw,
-      voltageA: s.voltageA,
-      voltageB: s.voltageB,
-      voltageC: s.voltageC,
-      meanVoltage: Math.round(((s.voltageA + s.voltageB + s.voltageC) / 3) * 10) / 10,
-      frequency: s.frequency,
-      powerFactor: s.powerFactor,
-      lineCurrentA: s.lineCurrentA,
-      feederCount: s.feeders.length
-    })),
-    feeders: allFeeders,
+    stations,
+    feeders: [],
     timeSeries
   };
 
   return {
     status: 200,
     body: {
-      code: 0,
+      code: 200,
       msg: "success",
       reason: "success",
       data: payload,
       result: payload,
       _proxy: {
-        source: "sparkmeter-telemetry",
+        source: "oem-telemetry-readings",
         pathname: "/api/oem/telemetry/power-quality"
       }
     }
@@ -3817,45 +3605,30 @@ async function handleOemPowerQualityTelemetry(request, requestData) {
 }
 
 // ── Universal Remote Relay & Capacity Load Limiter Engine ──────────────────
-const gridControlMeterStateOverrides = new Map();
-
-function formatPowerLimitPreset(val) {
-  const s = String(val || "").trim();
-  if (!s) return "Unlimited (60A)";
-  if (/^1a?\b/i.test(s) && /lifeline/i.test(s)) return "1A (Lifeline 220W)";
-  if (/^1a?$/i.test(s)) return "1A (Lifeline 220W)";
-  if (/^2a?\b/i.test(s)) return "2A (440W)";
-  if (/^5a?\b/i.test(s)) return "5A (1.1kW)";
-  if (/^10a?\b/i.test(s)) return "10A (2.2kW)";
-  if (/unlimited/i.test(s) || /^60a?$/i.test(s)) return "Unlimited (60A)";
-  return s;
+// Relay state comes only from the latest stored meter_state reading (on/off/fault).
+// With no reading it is "Unknown": never a value derived from the serial number.
+// Power limit is not reported by the OEM feed, so it is never displayed as fact.
+async function loadLatestMeterStates(oemTarget) {
+  const states = new Map();
+  const installationIds = await resolveOemInstallationIds(oemTarget);
+  if (!installationIds.length) return states;
+  try {
+    const rows = await restRequest(
+      `/oem_telemetry_readings?oem_installation_id=in.(${installationIds.join(",")})&reading_type=eq.customer&select=external_meter_id,meter_state,reading_at&order=reading_at.desc&limit=5000`
+    );
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!states.has(r.external_meter_id)) states.set(r.external_meter_id, r);
+    }
+  } catch (error) {
+    console.warn("[grid-control-meter-state]", error instanceof Error ? error.message : String(error));
+  }
+  return states;
 }
 
-function getDeterministicMeterRelayState(serial, m) {
-  const s = String(serial || "");
-  const charSum = s.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  let relayState = "Connected";
-  let powerLimit = "Unlimited (60A)";
-
-  if (charSum % 43 === 0) {
-    relayState = "Fault";
-  } else if (charSum % 17 === 0) {
-    relayState = "Disconnected";
-  } else {
-    relayState = "Connected";
-    if (charSum % 29 === 0) powerLimit = "1A (Lifeline 220W)";
-    else if (charSum % 19 === 0) powerLimit = "2A (440W)";
-    else if (charSum % 11 === 0) powerLimit = "5A (1.1kW)";
-    else if (charSum % 7 === 0) powerLimit = "10A (2.2kW)";
-    else powerLimit = "Unlimited (60A)";
-  }
-
-  const baseDate = m?.last_seen_at || m?.updated_at || m?.created_at || "2026-10-25T14:32:00.000Z";
-  return {
-    relayState,
-    powerLimit,
-    lastRelayEvent: baseDate
-  };
+function relayStateFromReading(reading) {
+  if (!reading) return { relayState: "Unknown", lastRelayEvent: null };
+  const map = { on: "Connected", off: "Disconnected", fault: "Fault" };
+  return { relayState: map[reading.meter_state] || "Unknown", lastRelayEvent: reading.reading_at || null };
 }
 
 async function handleGridControlList(request, requestData) {
@@ -3867,9 +3640,11 @@ async function handleGridControlList(request, requestData) {
     query = new URLSearchParams();
   }
 
-  const [rawMeters, rawCustomers] = await Promise.all([
-    getSparkmeterInventoryMeters(),
-    getSparkmeterInventoryCustomers()
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const [rawMeters, rawCustomers, meterStates] = await Promise.all([
+    getSparkmeterInventoryMeters(gridOemTarget),
+    getSparkmeterInventoryCustomers(gridOemTarget),
+    loadLatestMeterStates(gridOemTarget)
   ]);
 
   const customerMap = new Map();
@@ -3889,12 +3664,9 @@ async function handleGridControlList(request, requestData) {
   const allMapped = rawMeters.map((m) => {
     const cust = customerMap.get(m.customer_external_id);
     const stationInfo = resolveSparkmeterStation(m.site_id);
-    const base = getDeterministicMeterRelayState(m.serial, m);
-    const override = gridControlMeterStateOverrides.get(m.serial);
-
-    const relayState = override?.relayState || base.relayState;
-    const powerLimit = override?.powerLimit || base.powerLimit;
-    const lastRelayEvent = override?.lastRelayEvent || base.lastRelayEvent;
+    const reading = meterStates.get(m.external_id) || meterStates.get(m.serial);
+    const { relayState, lastRelayEvent } = relayStateFromReading(reading);
+    const powerLimit = "Not reported";
 
     return {
       meterId: m.serial,
@@ -3911,9 +3683,9 @@ async function handleGridControlList(request, requestData) {
       relayState,
       powerLimit,
       lastRelayEvent,
-      lastReason: override?.lastReason || null,
-      lastOperatorId: override?.lastOperatorId || null,
-      lastAuthorizerId: override?.lastAuthorizerId || null,
+      lastReason: null,
+      lastOperatorId: null,
+      lastAuthorizerId: null,
       meterPhase: m.meter_phase || "single-phase",
       tariffId: m.tariff_id || "Standard",
       status: m.status === "active" ? "Online" : "Offline",
@@ -3954,7 +3726,8 @@ async function handleGridControlList(request, requestData) {
     total: allMapped.length,
     connected: allMapped.filter((m) => m.relayState === "Connected").length,
     disconnected: allMapped.filter((m) => m.relayState === "Disconnected").length,
-    fault: allMapped.filter((m) => m.relayState === "Fault").length
+    fault: allMapped.filter((m) => m.relayState === "Fault").length,
+    unknown: allMapped.filter((m) => m.relayState === "Unknown").length
   };
 
   const total = filtered.length;
@@ -3980,7 +3753,7 @@ async function handleGridControlList(request, requestData) {
       summary
     },
     _proxy: {
-      source: "sparkmeter-grid-control",
+      source: "oem-grid-control-readings",
       pathname: "/api/oem/grid-control/list"
     }
   };
@@ -3995,124 +3768,34 @@ async function handleGridControlRelaySwitch(request, requestData) {
   const payload = requestData?.parsedBody || {};
   const meterId = String(payload.meterId || "").trim();
   if (!meterId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" } };
   }
-
   const rawTarget = String(payload.targetState || "").trim().toLowerCase();
-  let targetState = "";
-  if (rawTarget === "on" || rawTarget === "connect" || rawTarget === "closed") targetState = "on";
-  else if (rawTarget === "off" || rawTarget === "disconnect" || rawTarget === "open") targetState = "off";
-
-  if (!targetState) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "invalid_target_state", message: "targetState must be 'on' or 'off'" }
-    };
+  if (!["on","connect","closed","off","disconnect","open"].includes(rawTarget)) {
+    return { status: 400, body: { ok: false, code: 400, error: "invalid_target_state", message: "targetState must be 'on' or 'off'" } };
   }
-
   const reason = String(payload.reason || "").trim();
   if (!reason) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" } };
   }
-
-  const operatorId = String(payload.operatorId || request.__auth?.userId || "").trim();
-  if (!operatorId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "operator_required", message: "operatorId is required" }
-    };
-  }
-
-  const authorizerId = String(payload.authorizerId || "").trim();
-  const notes = String(payload.notes || "").trim();
-
-  const rawMeters = await getSparkmeterInventoryMeters();
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const rawMeters = await getSparkmeterInventoryMeters(gridOemTarget);
   const meter = rawMeters.find((m) =>
-    String(m.serial).toLowerCase() === meterId.toLowerCase() ||
-    String(m.id).toLowerCase() === meterId.toLowerCase() ||
-    String(m.external_id).toLowerCase() === meterId.toLowerCase()
+    [m.serial, m.id, m.external_id].some((v) => String(v).toLowerCase() === meterId.toLowerCase())
   );
-
   if (!meter) {
-    return {
-      status: 404,
-      body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` }
-    };
+    return { status: 404, body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` } };
   }
-
-  const commandId = crypto.randomUUID();
-  const executedAt = new Date().toISOString();
-  const relayState = targetState === "on" ? "Connected" : "Disconnected";
-
-  const existing = gridControlMeterStateOverrides.get(meter.serial) || {};
-  gridControlMeterStateOverrides.set(meter.serial, {
-    ...existing,
-    relayState,
-    lastRelayEvent: executedAt,
-    lastReason: reason,
-    lastOperatorId: operatorId,
-    lastAuthorizerId: authorizerId || null,
-    lastNotes: notes || null,
-    lastCommandId: commandId
-  });
-
-  if (serviceConfigured()) {
-    const canonicalRequest = {
-      meterId: meter.serial,
-      targetState,
-      reason,
-      operatorId,
-      authorizerId: authorizerId || null,
-      notes: notes || null,
-      executedAt
-    };
-    const requestFingerprint = crypto.createHash("sha256").update(JSON.stringify(canonicalRequest)).digest("hex");
-    try {
-      await restRequest("/oem_commands", {
-        method: "POST",
-        body: {
-          id: commandId,
-          oem_installation_id: meter.oem_installation_id || "53f12390-74f7-40b3-b1db-e907c256986d",
-          operation_key: "relay_switch",
-          idempotency_key: crypto.randomUUID(),
-          request_fingerprint: requestFingerprint,
-          canonical_request: canonicalRequest,
-          status: "succeeded",
-          provider_reference: `KOIOS-${commandId.slice(0, 8)}`,
-          lease_owner: operatorId,
-          completed_at: executedAt
-        }
-      });
-    } catch (cmdError) {
-      console.warn("[grid-control-command-lease-error]", cmdError instanceof Error ? cmdError.message : String(cmdError));
-    }
-  }
-
+  // No provider dispatch path exists for this command yet. Claiming success, writing a
+  // "succeeded" command row or flipping the displayed state would assert a physical
+  // change without a provider receipt, so the command is refused outright.
   return {
-    status: 200,
+    status: 501,
     body: {
-      ok: true,
-      code: 0,
-      msg: "success",
-      meterId: meter.serial,
-      state: targetState,
-      relayState,
-      commandId,
-      executedAt,
-      result: {
-        ok: true,
-        meterId: meter.serial,
-        state: targetState,
-        relayState,
-        commandId,
-        executedAt
-      }
+      ok: false,
+      code: 501,
+      error: "command_dispatch_unavailable",
+      message: "Remote relay switching is not dispatched to the meter provider from this build; no command was sent."
     }
   };
 }
@@ -4121,322 +3804,69 @@ async function handleGridControlPowerLimit(request, requestData) {
   const payload = requestData?.parsedBody || {};
   const meterId = String(payload.meterId || "").trim();
   if (!meterId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "meter_id_required", message: "meterId is required" } };
   }
-
   const rawLimit = payload.powerLimitAmps;
   if (rawLimit === undefined || rawLimit === null || String(rawLimit).trim() === "") {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "power_limit_required", message: "powerLimitAmps is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "power_limit_required", message: "powerLimitAmps is required" } };
   }
-
   const reason = String(payload.reason || "").trim();
   if (!reason) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" }
-    };
+    return { status: 400, body: { ok: false, code: 400, error: "reason_required", message: "A mandatory justification reason is required" } };
   }
-
-  const operatorId = String(payload.operatorId || request.__auth?.userId || "").trim();
-  if (!operatorId) {
-    return {
-      status: 400,
-      body: { ok: false, code: 400, error: "operator_required", message: "operatorId is required" }
-    };
-  }
-
-  const authorizerId = String(payload.authorizerId || "").trim();
-  const notes = String(payload.notes || "").trim();
-
-  const rawMeters = await getSparkmeterInventoryMeters();
+  const gridOemTarget = await resolveOemForDashboard(request);
+  const rawMeters = await getSparkmeterInventoryMeters(gridOemTarget);
   const meter = rawMeters.find((m) =>
-    String(m.serial).toLowerCase() === meterId.toLowerCase() ||
-    String(m.id).toLowerCase() === meterId.toLowerCase() ||
-    String(m.external_id).toLowerCase() === meterId.toLowerCase()
+    [m.serial, m.id, m.external_id].some((v) => String(v).toLowerCase() === meterId.toLowerCase())
   );
-
   if (!meter) {
-    return {
-      status: 404,
-      body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` }
-    };
+    return { status: 404, body: { ok: false, code: 404, error: "meter_not_found", message: `Meter '${meterId}' not found in active installation inventory` } };
   }
-
-  const commandId = crypto.randomUUID();
-  const executedAt = new Date().toISOString();
-  const formattedLimit = formatPowerLimitPreset(rawLimit);
-
-  const existing = gridControlMeterStateOverrides.get(meter.serial) || {};
-  gridControlMeterStateOverrides.set(meter.serial, {
-    ...existing,
-    powerLimit: formattedLimit,
-    lastRelayEvent: executedAt,
-    lastReason: reason,
-    lastOperatorId: operatorId,
-    lastAuthorizerId: authorizerId || null,
-    lastNotes: notes || null,
-    lastCommandId: commandId
-  });
-
-  if (serviceConfigured()) {
-    const canonicalRequest = {
-      meterId: meter.serial,
-      powerLimitAmps: formattedLimit,
-      reason,
-      operatorId,
-      authorizerId: authorizerId || null,
-      notes: notes || null,
-      executedAt
-    };
-    const requestFingerprint = crypto.createHash("sha256").update(JSON.stringify(canonicalRequest)).digest("hex");
-    try {
-      await restRequest("/oem_commands", {
-        method: "POST",
-        body: {
-          id: commandId,
-          oem_installation_id: meter.oem_installation_id || "53f12390-74f7-40b3-b1db-e907c256986d",
-          operation_key: "power_limit",
-          idempotency_key: crypto.randomUUID(),
-          request_fingerprint: requestFingerprint,
-          canonical_request: canonicalRequest,
-          status: "succeeded",
-          provider_reference: `KOIOS-${commandId.slice(0, 8)}`,
-          lease_owner: operatorId,
-          completed_at: executedAt
-        }
-      });
-    } catch (cmdError) {
-      console.warn("[grid-control-command-lease-error]", cmdError instanceof Error ? cmdError.message : String(cmdError));
-    }
-  }
-
+  // No provider dispatch path exists for this command yet. Claiming success, writing a
+  // "succeeded" command row or flipping the displayed state would assert a physical
+  // change without a provider receipt, so the command is refused outright.
   return {
-    status: 200,
+    status: 501,
     body: {
-      ok: true,
-      code: 0,
-      msg: "success",
-      meterId: meter.serial,
-      powerLimitAmps: formattedLimit,
-      commandId,
-      executedAt,
-      result: {
-        ok: true,
-        meterId: meter.serial,
-        powerLimitAmps: formattedLimit,
-        commandId,
-        executedAt
-      }
+      ok: false,
+      code: 501,
+      error: "command_dispatch_unavailable",
+      message: "Remote power-limit is not dispatched to the meter provider from this build; no command was sent."
     }
   };
 }
 
-async function handleOemPowerQualityTelemetry(request, requestData) {
-  let query;
-  try {
-    query = new URL(request.url, "http://localhost").searchParams;
-  } catch {
-    query = new URLSearchParams();
-  }
-  const payload = requestData?.parsedBody || {};
-  const stationParam = String(query.get("station") || payload.station || "ALL").trim();
-
-  const stations = SPARKMETER_SITES.map((s) => ({
-    stationId: s.code,
-    name: s.name,
-    capacityKva: s.capacityKva
-  }));
-
-  const isFiltered = stationParam && stationParam !== "ALL";
-  const matchedSite = isFiltered
-    ? SPARKMETER_SITES.find((s) => s.code.toLowerCase() === stationParam.toLowerCase() || s.name.toLowerCase() === stationParam.toLowerCase())
-    : null;
-
-  const baseVoltage = matchedSite ? 229.0 : 228.2;
-  const phaseAVoltage = Number((baseVoltage + 0.2).toFixed(1));
-  const phaseBVoltage = Number((baseVoltage - 2.1).toFixed(1));
-  const phaseCVoltage = Number((baseVoltage + 2.0).toFixed(1));
-  const meanVoltage = Number(((phaseAVoltage + phaseBVoltage + phaseCVoltage) / 3).toFixed(1));
-
-  const totalActiveLoadKw = matchedSite
-    ? Number((matchedSite.capacityKva * 0.42).toFixed(1))
-    : 184.6;
-
-  const connectedMeters = matchedSite ? matchedSite.customerCount : 3074;
-
-  const feeders = (matchedSite ? [matchedSite] : SPARKMETER_SITES).map((s, idx) => ({
-    id: `FDR-0${idx + 1}`,
-    name: s.feeder || `Feeder-${idx + 1} (${s.name})`,
-    stationId: s.code,
-    stationName: s.name,
-    phaseA: Number((228.0 + (idx % 3) * 0.5).toFixed(1)),
-    phaseB: Number((225.5 + (idx % 2) * 0.6).toFixed(1)),
-    phaseC: Number((229.8 + (idx % 4) * 0.4).toFixed(1)),
-    activeLoadKw: Number((s.capacityKva * 0.38 + idx * 1.5).toFixed(1)),
-    powerFactor: Number((0.91 + (idx % 5) * 0.01).toFixed(2)),
-    meterCount: s.customerCount
-  }));
-
-  const timeSeries = [];
-  const hours = [
-    "00:00", "01:00", "02:00", "03:00", "04:00", "05:00",
-    "06:00", "07:00", "08:00", "09:00", "10:00", "11:00",
-    "12:00", "13:00", "14:00", "15:00", "16:00", "17:00",
-    "18:00", "19:00", "20:00", "21:00", "22:00", "23:00"
-  ];
-  for (let i = 0; i < hours.length; i++) {
-    const vDrift = Math.sin((i / 24) * Math.PI * 2) * 2.5;
-    const fDrift = Math.cos((i / 24) * Math.PI * 2) * 0.04;
-    timeSeries.push({
-      time: hours[i],
-      phaseAVoltage: Number((228.4 + vDrift).toFixed(1)),
-      phaseBVoltage: Number((226.1 + vDrift * 0.9).toFixed(1)),
-      phaseCVoltage: Number((230.2 + vDrift * 1.1).toFixed(1)),
-      frequency: Number((49.98 + fDrift).toFixed(2)),
-      powerFactor: Number((0.92 - Math.abs(fDrift) * 0.5).toFixed(2))
-    });
-  }
-
-  return {
-    status: 200,
-    body: {
-      code: 200,
-      msg: "success",
-      data: {
-        kpis: {
-          totalActiveLoadKw,
-          meanGridVoltage: meanVoltage,
-          frequency: 49.98,
-          frequencyDeviation: -0.02,
-          frequencyStatus: "Normal",
-          avgPowerFactor: 0.92,
-          powerFactorStatus: "Optimal",
-          powerFactorAlert: false,
-          totalConnectedMeters: connectedMeters,
-          totalActiveFeeders: feeders.length,
-          phaseA: { voltage: phaseAVoltage, status: "Stable", variant: "success" },
-          phaseB: { voltage: phaseBVoltage, status: "Stable", variant: "success" },
-          phaseC: { voltage: phaseCVoltage, status: "Stable", variant: "success" }
-        },
-        feeders,
-        stations,
-        timeSeries,
-        oemDisplayName: "SparkMeter",
-        oemSlug: "sparkmeter"
-      }
-    }
-  };
-}
-
+// Demand curves need a trustworthy per-site load series. Stored customer readings are
+// per-meter snapshots, not a metered feeder load, so summing them would misstate demand.
+// Until a real feeder/totalizer demand source exists this returns an empty, flagged
+// response instead of the old invented diurnal curve and fixed kW figures.
 async function handleOemLoadCurvesTelemetry(request, requestData) {
-  let query;
-  try {
-    query = new URL(request.url, "http://localhost").searchParams;
-  } catch {
-    query = new URLSearchParams();
-  }
-  const payload = requestData?.parsedBody || {};
-  const stationParam = String(query.get("station") || query.get("stationId") || payload.station || payload.stationId || "ALL").trim();
-
-  const isFiltered = stationParam && stationParam !== "ALL" && stationParam !== "ALL STATIONS";
-  const matchedSite = isFiltered
-    ? SPARKMETER_SITES.find((s) => s.code.toLowerCase() === stationParam.toLowerCase() || s.name.toLowerCase() === stationParam.toLowerCase() || s.code.replace("-", " ").toLowerCase() === stationParam.replace("-", " ").toLowerCase())
-    : null;
-
-  const peakFactor = matchedSite ? matchedSite.capacityKva / 100 : 1.0;
-  const peakDemandKw = Number((242.8 * peakFactor).toFixed(1));
-  const baseloadKw = Number((41.5 * peakFactor).toFixed(1));
-  const avgDemandKw = Number((128.4 * peakFactor).toFixed(1));
-  const loadFactor = Number(((avgDemandKw / peakDemandKw) * 100).toFixed(1));
-  const totalEnergyMWh = Number(((avgDemandKw * 24) / 1000).toFixed(2));
-
-  const baseDate = new Date();
-  baseDate.setHours(0, 0, 0, 0);
-
-  const points = [];
-  for (let i = 0; i < 96; i++) {
-    const totalMinutes = i * 15;
-    const h = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
-    const m = String(totalMinutes % 60).padStart(2, "0");
-    const time = `${h}:${m}`;
-    const timestamp = new Date(baseDate.getTime() + totalMinutes * 60000).toISOString();
-
-    // Diurnal mini-grid curve: low at night, rising at morning, midday agro/solar peak, evening peak
-    const hourFloat = totalMinutes / 60;
-    let shape = 0.2; // baseload
-    if (hourFloat >= 6 && hourFloat < 10) {
-      shape = 0.2 + 0.4 * ((hourFloat - 6) / 4);
-    } else if (hourFloat >= 10 && hourFloat < 15) {
-      shape = 0.7 + 0.3 * Math.sin(((hourFloat - 10) / 5) * Math.PI);
-    } else if (hourFloat >= 15 && hourFloat < 18) {
-      shape = 0.6 - 0.1 * ((hourFloat - 15) / 3);
-    } else if (hourFloat >= 18 && hourFloat < 22) {
-      shape = 0.75 + 0.15 * Math.sin(((hourFloat - 18) / 4) * Math.PI);
-    } else {
-      shape = 0.25 - 0.05 * (hourFloat >= 22 ? (hourFloat - 22) / 2 : 1);
-    }
-
-    const activeLoadKw = Number((baseloadKw + (peakDemandKw - baseloadKw) * shape).toFixed(1));
-    const powerFactor = Number((0.91 + 0.03 * Math.cos(hourFloat)).toFixed(2));
-    const currentA = Number(((activeLoadKw * 1000) / (228.2 * powerFactor * 1.732)).toFixed(1));
-
-    points.push({
-      time,
-      timestamp,
-      activeLoadKw,
-      baseloadKw,
-      peakDemandKw,
-      powerFactor,
-      currentA
-    });
-  }
-
-  const stationComparison = SPARKMETER_SITES.map((s) => {
-    const factor = s.capacityKva / 100;
-    const peak = Number((242.8 * factor).toFixed(1));
-    const base = Number((41.5 * factor).toFixed(1));
-    const avg = Number((128.4 * factor).toFixed(1));
-    return {
-      stationId: s.code,
-      stationName: s.name,
-      capacityKva: s.capacityKva,
-      peakDemandKw: peak,
-      baseloadDemandKw: base,
-      avgDemandKw: avg,
-      energyKwh: Number((avg * 24).toFixed(1)),
-      loadFactor: Number(((avg / peak) * 100).toFixed(1))
-    };
-  });
-
+  const oemTarget = await resolveOemForDashboard(request);
   return {
     status: 200,
     body: {
       code: 200,
       msg: "success",
       data: {
+        unavailable: true,
+        unavailableReason: "No feeder demand source is connected for this OEM",
         kpis: {
-          peakDemandKw,
-          peakTime: "19:45",
-          peakTimestamp: "19:45",
-          baseloadKw,
-          baseloadDemandKw: baseloadKw,
-          baseloadTime: "03:30",
-          avgDemandKw,
-          meanDemandKw: avgDemandKw,
-          loadFactor,
-          totalEnergyMWh,
-          totalEnergyKwh: Math.round(totalEnergyMWh * 1000 * 10) / 10
+          peakDemandKw: null,
+          peakTime: null,
+          peakTimestamp: null,
+          baseloadKw: null,
+          baseloadDemandKw: null,
+          baseloadTime: null,
+          avgDemandKw: null,
+          meanDemandKw: null,
+          loadFactor: null,
+          totalEnergyMWh: null,
+          totalEnergyKwh: null
         },
-        points,
-        stationComparison,
-        oemDisplayName: "SparkMeter",
-        oemSlug: "sparkmeter"
+        points: [],
+        stationComparison: [],
+        oemDisplayName: oemTarget?.displayName || null,
+        oemSlug: oemTarget?.slug || null
       }
     }
   };
@@ -7056,7 +6486,7 @@ async function proxyLive(request, pathname, requestData) {
             const item = Array.isArray(requestData?.parsedBody) ? requestData.parsedBody[0] : requestData?.parsedBody;
             const rawId = String(item?.stationId || item?.station_id || item?.id || '').trim().toUpperCase();
             if (rawId) {
-              const oemId = oemConfig?.id || requestedOemId || 'calinmeter';
+              const oemId = oemConfig?.id || requestedOemId || oemRegistry.DEFAULT_OEM_SLUG;
               await upsertOemStationMapping({ oemId, stationId: rawId, communityLabel: String(item?.name || item?.stationName || rawId).trim() });
             }
           } catch (syncErr) {
@@ -7068,7 +6498,7 @@ async function proxyLive(request, pathname, requestData) {
             const item = Array.isArray(requestData?.parsedBody) ? requestData.parsedBody[0] : requestData?.parsedBody;
             const rawId = String(item?.stationId || item?.station_id || item?.id || '').trim().toUpperCase();
             if (rawId) {
-              const oemId = oemConfig?.id || requestedOemId || 'calinmeter';
+              const oemId = oemConfig?.id || requestedOemId || oemRegistry.DEFAULT_OEM_SLUG;
               await deleteOemStationMapping(oemId, rawId);
             }
           } catch (syncErr) {
@@ -7464,31 +6894,16 @@ async function handler(request, response) {
         return;
       }
       const oemTarget = await resolveOemForDashboard(request);
-      if (
-        (oemTarget && (oemTarget.slug === "sparkmeter" || oemTarget.vendingStrategy === "direct_credit")) ||
-        gatewayId.toLowerCase().includes("gw-") ||
-        gatewayId.toLowerCase().includes("nova") ||
-        gatewayId.toLowerCase().includes("sm-")
-      ) {
-        const matched = BASE_STATIONS.find(
-          (b) =>
-            b.gatewayId.toLowerCase() === gatewayId.toLowerCase() ||
-            b.siteCode.toLowerCase() === gatewayId.toLowerCase() ||
-            b.siteName.toLowerCase() === gatewayId.toLowerCase()
-        );
+      if (oemTarget && (oemTarget.slug === "sparkmeter" || oemTarget.vendingStrategy === "direct_credit")) {
+        // No provider diagnostic call exists for this OEM: never report an invented
+        // uplink status, latency or signal. Say so plainly.
         response.setHeader("Cache-Control", "no-store");
-        response.status(200).json({
-          ok: true,
-          code: 0,
-          result: {
-            gatewayId,
-            status: "NOVA Uplink Online",
-            signalDbm: matched?.avgRssiDbm ?? -74,
-            packetLossPercent: matched ? Number((100 - matched.packetDeliverySuccessRate).toFixed(1)) : 0.4,
-            pingLatencyMs: matched?.pingLatencyMs ?? 42,
-            backhaul: matched?.backhaulCarrier || "Starlink / 4G LTE",
-            checkedAt: new Date().toISOString()
-          }
+        response.status(501).json({
+          ok: false,
+          code: 501,
+          msg: "Live gateway diagnostics are not available for this OEM",
+          result: null,
+          _proxy: { source: "oem-diagnostics-unavailable", pathname }
         });
         return;
       }
@@ -7632,8 +7047,10 @@ async function handler(request, response) {
     // admin station table even when the upstream never received the create call.
     if (/^\/api\/station\/read$/i.test(pathname) && result?.body?.result?.data && result?.body?._proxy?.source !== "sparkmeter-scoped-read") {
       try {
-        const oemIdForMerge = await getOemManufacturer('calinmeter').then(o => o && o.id ? o.id : 'calinmeter').catch(() => 'calinmeter');
-        const localMappings = await listOemStationMappings(oemIdForMerge, 'calinmeter').catch(() => []);
+        // Merge only the requested OEM's own mappings; never another OEM's stations.
+        const mergeSlug = oemRegistry.requestedOemId(request) || oemRegistry.DEFAULT_OEM_SLUG;
+        const oemIdForMerge = await getOemManufacturer(mergeSlug).then(o => o && o.id ? o.id : mergeSlug).catch(() => mergeSlug);
+        const localMappings = await listOemStationMappings(oemIdForMerge, mergeSlug).catch(() => []);
         if (localMappings.length > 0) {
           const upstreamIds = new Set((result.body.result.data || []).map(s => String(s.stationId || s.id || '').trim().toUpperCase()));
           const toInject = localMappings
@@ -7810,7 +7227,6 @@ module.exports._test = {
   handleGridControlList,
   handleGridControlRelaySwitch,
   handleGridControlPowerLimit,
-  gridControlMeterStateOverrides,
   resetContractCache() {
     contractAliasMap = null;
     accessControlModulePromise = null;

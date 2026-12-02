@@ -126,6 +126,10 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
                         maybeSingle: async function() { return ambiguousMeter && this._limit > 1
                             ? { data: null, error: { code: 'PGRST116' } } : { data: meterData, error: null }; },
                         single: async () => ({ data: meterData, error: null }),
+                        then: function(resolve: (value: unknown) => unknown) {
+                            const rows = !meterData ? [] : ambiguousMeter ? [meterData, meterData] : [meterData];
+                            return Promise.resolve({ data: rows, error: null }).then(resolve);
+                        },
                     };
 
                     return {
@@ -420,7 +424,16 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
             const fetchFn = vi.fn();
             await expect(executeUniversalVend({ ...baseInput, meter: sparkMeterInfo }, {
                 db: createMockDb({ ambiguousMeter: true }) as any, fetchFn,
-            })).rejects.toThrow('not found in SparkMeter active inventory');
+            })).rejects.toThrow('matches more than one SparkMeter inventory record');
+            expect(mockState.purchaseOrders).toHaveLength(0);
+            expect(fetchFn).not.toHaveBeenCalled();
+        });
+
+        it('rejects meter references that could inject PostgREST filter clauses', async () => {
+            const fetchFn = vi.fn();
+            await expect(executeUniversalVend({ ...baseInput, meterId: 'x),status.neq.active', meter: sparkMeterInfo }, {
+                db: createMockDb() as any, fetchFn,
+            })).rejects.toThrow('Meter reference is invalid');
             expect(mockState.purchaseOrders).toHaveLength(0);
             expect(fetchFn).not.toHaveBeenCalled();
         });
@@ -434,7 +447,7 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
                     external_id: 'cmd-universal-1',
                     recipient_id: 'sm-cust-uuid',
                     status: 'processed',
-                    amount: { value: '50.00', currency: 'NGN' },
+                    amount: { value: '46.50', currency: 'NGN' },
                 },
             }), { status: 201 }));
 
@@ -515,7 +528,7 @@ describe('Universal OEM Dispatcher & CalinmeterAdapter', () => {
                     external_id: 'cmd-universal-1',
                     recipient_id: 'sm-cust-uuid',
                     status: 'processed',
-                    amount: { value: '50.00', currency: 'NGN' },
+                    amount: { value: '46.50', currency: 'NGN' },
                 },
             }), { status: 201 }));
 

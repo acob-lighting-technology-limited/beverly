@@ -5,6 +5,15 @@ import { api, idempotencyHeaders, newIdempotencyKey, redirectToPayment } from '.
 import { naira } from '../lib/format';
 
 const PAYSTACK_AVAILABLE = import.meta.env.VITE_PAYSTACK_PAYMENTS_ENABLED === 'true';
+const hasAppliancePlan = ref(false);
+onMounted(async () => {
+    try {
+        const result = await api.get<{ sales: { id: string }[] }>('/api/v1/customer/appliance-payments');
+        hasAppliancePlan.value = result.sales.length > 0;
+    } catch {
+        hasAppliancePlan.value = false;
+    }
+});
 type Mode = 'paystack' | 'bank';
 const mode = ref<Mode>(PAYSTACK_AVAILABLE ? 'paystack' : 'bank');
 
@@ -199,6 +208,7 @@ onMounted(async () => {
       <p class="bw-muted" style="font-size: var(--t-sm); margin-bottom: var(--s-4)">Add money securely.</p>
 
       <div class="funding-methods" aria-label="Funding method">
+        <router-link v-if="hasAppliancePlan" to="/appliance-payments" class="bw-btn" data-testid="appliance-payments-link">Appliance repayments</router-link>
         <button type="button" :class="['bw-btn', mode === 'paystack' ? 'primary' : '']" :disabled="loading || !PAYSTACK_AVAILABLE" @click="selectMode('paystack')">Paystack</button>
         <button type="button" :class="['bw-btn', mode === 'bank' ? 'primary' : '']" :disabled="loading" @click="selectMode('bank')">Bank transfer</button>
       </div>

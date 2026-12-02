@@ -51,7 +51,7 @@
             <span class="dashboard-stat-value">
               <span v-if="card.hasDot" class="dashboard-live-dot" aria-hidden="true"></span>
               <span v-if="card.key === 'totalPurchaseMoney' || card.hasNaira" class="dashboard-stat-symbol" aria-label="Naira">₦</span>
-              <span>{{ card.isStatic ? card.value : formatStatValue(card, animatedPanel[card.key]) }}</span>
+              <span>{{ card.isStatic ? card.value : isCardUnavailable(card) ? "—" : formatStatValue(card, animatedPanel[card.key]) }}</span>
               <span v-if="card.key === 'totalPurchaseUnit' || card.unit" class="dashboard-stat-unit">{{ card.unit || 'kWh' }}</span>
             </span>
           </span>
@@ -202,21 +202,18 @@ export default {
     },
     isSparkMeter() {
       const oemId = this.oemStore?.currentOemId || "";
-      return oemId === "sparkmeter" || this.oemStore?.currentOem?.vendingStrategy === "direct_credit";
+      return this.oemStore?.currentOem?.vendingStrategy === "direct_credit" || oemId === "sparkmeter";
     },
     isMiyaji() {
       const oemId = this.oemStore?.currentOemId || "";
       return oemId === "miyaji" || oemId.includes("ev");
     },
     currentOemDisplayName() {
+      const registryName = this.oemStore?.currentOem?.displayName;
+      if (registryName) return registryName;
       if (this.isSparkMeter) return "SparkMeter";
       if (this.isMiyaji) return "Miyaji EV";
-      return (
-        this.oemStore?.currentOem?.displayName ||
-        (this.oemStore?.currentOemId
-          ? this.oemStore.currentOemId.toUpperCase()
-          : "Calinmeter")
-      );
+      return this.oemStore?.currentOem?.displayName || this.oemStore?.currentOemId || "";
     },
     cards() {
       const theme = this.chartTheme || {};
@@ -225,7 +222,7 @@ export default {
           {
             type: 0,
             key: "totalAccountCount",
-            label: "SparkMeter Meters",
+            label: `${this.currentOemDisplayName} Meters`,
             icon: iconMarkup.meter,
             colorKey: "primary",
             color: theme.primary || "var(--primary)"
@@ -238,7 +235,7 @@ export default {
             colorKey: "primaryDeep",
             color: theme.primaryDeep || "#047857",
             isStatic: true,
-            value: String(this.panel?.activeGridSites || 8)
+            value: Number.isFinite(Number(this.panel?.activeGridSites)) && this.panel?.activeGridSites !== null && this.panel?.activeGridSites !== undefined ? String(this.panel.activeGridSites) : "—"
           },
           {
             type: 2,
@@ -272,7 +269,7 @@ export default {
             colorKey: "primary",
             color: theme.primary || "var(--primary)",
             isStatic: true,
-            value: "1,240"
+            value: "—"
           },
           {
             type: 1,
@@ -282,7 +279,7 @@ export default {
             colorKey: "primaryDeep",
             color: theme.primaryDeep || "#047857",
             isStatic: true,
-            value: "14"
+            value: "—"
           },
           {
             type: 2,
@@ -292,7 +289,7 @@ export default {
             colorKey: "warning",
             color: theme.warning || "#f59e0b",
             isStatic: true,
-            value: "860"
+            value: "—"
           },
           {
             type: 3,
@@ -303,7 +300,7 @@ export default {
             color: theme.success || "#10b981",
             isStatic: true,
             hasDot: true,
-            value: "94.2%"
+            value: "—"
           }
         ];
       }
@@ -323,11 +320,11 @@ export default {
       if (this.isSparkMeter) {
         const titles = [
           "Meter Registrations (All Time)",
-          "Active Grid Sites (8 Mini-Grids)",
+          "Active Grid Sites",
           "Total Billed Energy (kWh) · Since Inception",
           "Equivalent in Naira (₦) · Since Inception"
         ];
-        defaultTitle = titles[this.activeType] || "SparkMeter Live Telemetry";
+        defaultTitle = titles[this.activeType] || `${this.currentOemDisplayName} Telemetry`;
       }
       return createBarOption(dashboardSeries(this.top.labels, this.top.values), this.top.title || defaultTitle, this.chartTheme);
     },
@@ -463,6 +460,10 @@ export default {
       } finally {
         if (showLoading && loadId === this.dashboardLoadId) this.loading = false;
       }
+    },
+    isCardUnavailable(card) {
+      const list = this.panel?.unavailable;
+      return Array.isArray(list) && list.includes(card.key);
     },
     formatStatValue(card, value) {
       const num = Number(value || 0);

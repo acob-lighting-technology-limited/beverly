@@ -445,7 +445,7 @@ export default {
   computed: {
     batterySwapUrl() {
       const c = String(import.meta.env?.VITE_BATTERY_SWAP_URL || "").trim();
-      return c || (import.meta.env?.DEV ? `${window.location.protocol}//${window.location.hostname}:5177/` : `${window.location.origin}/battery-swap/`);
+      return c || (import.meta.env?.DEV ? `${window.location.protocol}//${window.location.hostname}:5177/` : `${window.location.origin}/pue/`);
     },
     oemStore() {
       return useOemStore();
@@ -474,16 +474,8 @@ export default {
     },
     currentOemName() {
       if (!this.oemStore?.currentOemId) return "";
-      return (
-        this.oemStore.currentOem?.displayName ||
-        (this.oemStore.currentOemId === "sparkmeter"
-          ? "SparkMeter"
-          : this.oemStore.currentOemId === "miyaji"
-            ? "Miyaji EV"
-            : this.oemStore.currentOemId === "calinmeter"
-              ? "Calinmeter"
-              : this.oemStore.currentOemId)
-      );
+      // Registry display name only; the id is a last resort, never a hardcoded brand.
+      return this.oemStore.currentOem?.displayName || this.oemStore.currentOemId;
     },
     isBatterySwapWorkspace() {
       // True whenever the active URL is inside the battery-swap section.
@@ -877,7 +869,7 @@ export default {
         const configured = String(import.meta.env?.VITE_BATTERY_SWAP_URL || "").trim();
         const batterySwapUrl = configured || (import.meta.env?.DEV
           ? `${window.location.protocol}//${window.location.hostname}:5177/`
-          : `${window.location.origin}/battery-swap/`);
+          : `${window.location.origin}/pue/`);
         window.location.assign(batterySwapUrl);
         return;
       }

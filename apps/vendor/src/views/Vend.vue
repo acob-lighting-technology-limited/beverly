@@ -192,6 +192,9 @@ interface MeterInfo {
     tariffId: string;
     isThreePhase?: boolean | null;
     liveVerified?: boolean;
+    liveVerificationFailure?: string | null;
+    tariffName?: string | null;
+    tariffRate?: { value: string; unit: string | null } | null;
     providerCreditBalance?: { value: string; currency: string } | null;
     latestReading?: { heartbeat_end?: string; voltage_avg?: number | null; current_avg?: number | null; state?: string | null } | null;
     resolutionSource?: string;
@@ -215,6 +218,30 @@ const result = ref<{ token: string | null; units: number; receiptId: string | nu
 const normalizedMeterId = computed(() => meterId.value.trim());
 const meterIdValid = computed(() => normalizedMeterId.value.length >= 4 && normalizedMeterId.value.length <= 80);
 const amountMinor = computed(() => Math.max(0, Math.round(amountNaira.value * 100)));
+// Exact provider tariff: live name (+ rate) when verified, otherwise the raw ID flagged as unconfirmed.
+const tariffLabel = computed(() => {
+  const m = meter.value;
+  if (!m) return '';
+  if (m.tariffName) {
+    const rate = m.tariffRate ? ` · ${m.tariffRate.value}${m.tariffRate.unit ? ` ${m.tariffRate.unit}` : ''}` : '';
+    return `${m.tariffName}${rate}`;
+  }
+  return m.liveVerified === false && m.vendingStrategy === 'direct_credit' ? `${m.tariffId} (name unavailable)` : m.tariffId;
+});
+const verificationFailureHint = computed(() => {
+  switch (meter.value?.liveVerificationFailure) {
+    case 'OEM_CREDENTIALS_UNSUPPORTED':
+    case 'OEM_CREDENTIALS_INVALID':
+    case 'credentials_unsupported':
+      return 'Provider credentials could not be loaded on the server.';
+    case 'provider_inventory_mismatch':
+      return 'The provider record does not match Beverly inventory for this meter.';
+    case 'inventory_incomplete':
+      return 'Inventory is missing the customer or site link for this meter.';
+    default:
+      return '';
+  }
+});
 const meterLiveVerified = computed(() => meter.value?.liveVerified !== false);
 const canVend = computed(() => meterLiveVerified.value);
 const vendingConfigurationBlocked = computed(() => [
@@ -868,7 +895,7 @@ async function remoteSendGeneratedToken() {
         <section class="bw-recharge-summary" aria-label="Selected meter">
           <div><span>Customer</span><strong>{{ meter?.customerName }}</strong></div>
           <div><span>Meter</span><strong class="bw-mono">{{ meter?.meterId }}</strong></div>
-          <div><span>Tariff</span><strong>{{ meter?.tariffId }}</strong></div>
+          <div><span>Tariff</span><strong>{{ tariffLabel }}</strong></div>
           <div><span>Station</span><strong>{{ stationDisplayLabel(meter?.stationId) }}</strong></div>
           <div><span>Phase</span><strong>{{ meterTypeLabel(meter?.isThreePhase) }}</strong></div>
           <div v-if="isDirectCredit && meter?.providerCreditBalance"><span>Account credit</span><strong>{{ meter.providerCreditBalance.currency }} {{ meter.providerCreditBalance.value }}</strong></div>
@@ -878,7 +905,7 @@ async function remoteSendGeneratedToken() {
 
         <div v-if="!meterLiveVerified" class="bw-alert" style="margin-top: var(--s-3); display: grid; gap: 6px">
           <strong>Preview-only meter metadata</strong>
-          <span>We could not verify this meter with its provider. Check the connection before taking payment.</span>
+          <span>We could not verify this meter with its provider. {{ verificationFailureHint }} Check the connection before taking payment.</span>
           <small v-if="meter?.resolutionSource" class="bw-mono">Source: {{ meter.resolutionSource }}</small>
         </div>
 
@@ -927,7 +954,7 @@ async function remoteSendGeneratedToken() {
           <div class="bw-row"><span class="bw-muted">Meter</span><span class="bw-spacer"></span><span class="bw-mono">{{ meter?.meterId }}</span></div>
           <div class="bw-row"><span class="bw-muted">Phase</span><span class="bw-spacer"></span><span>{{ meterTypeLabel(meter?.isThreePhase) }}</span></div>
           <div class="bw-row"><span class="bw-muted">Station</span><span class="bw-spacer"></span><span>{{ stationDisplayLabel(meter?.stationId) }}</span></div>
-          <div class="bw-row"><span class="bw-muted">Tariff</span><span class="bw-spacer"></span><span>{{ meter?.tariffId }}</span></div>
+          <div class="bw-row"><span class="bw-muted">Tariff</span><span class="bw-spacer"></span><span>{{ tariffLabel }}</span></div>
           <div v-if="meter?.vendingStrategy === 'direct_credit' || (meter as any)?.vending_strategy === 'direct_credit'" class="bw-row"><span class="bw-muted">Credit Type</span><span class="bw-spacer"></span><span class="bw-badge success">Direct Meter Credit</span></div>
         </div>
         <div v-if="!meterLiveVerified" class="bw-alert" style="margin-top: var(--s-3); display: grid; gap: 6px">
@@ -1031,7 +1058,7 @@ async function remoteSendGeneratedToken() {
               <div><dt>Customer</dt><dd>{{ meter?.customerName }}</dd></div>
               <div><dt>Meter ID</dt><dd class="bw-mono">{{ meter?.meterId }}</dd></div>
               <div><dt>Site / Station</dt><dd>{{ stationDisplayLabel(meter?.stationId) }}</dd></div>
-              <div><dt>Tariff</dt><dd>{{ meter?.tariffId }}</dd></div>
+              <div><dt>Tariff</dt><dd>{{ tariffLabel }}</dd></div>
               <div><dt>Delivery</dt><dd><span class="bw-badge success">Awaiting meter confirmation</span></dd></div>
             </dl>
             <p class="receipt-order bw-mono">Order #{{ String(result?.purchaseOrder?.id).slice(0, 8) }}</p>

@@ -112,6 +112,13 @@ export const pueApi = {
   async update(resource, id, body) {
     return (await request("PATCH", `${resourcePath(resource)}/${id}`, body)).item;
   },
+  async importRows(resource, rows) {
+    const path = resource === "riders" ? "/registry/riders/import" : "/appliances/units/import";
+    return request("POST", path, { rows });
+  },
+  async getApplianceStockSummary() {
+    return (await request("GET", "/appliance-stock-summary")).summary;
+  },
 
   // ── analytics (read only) ──
   async getSwapAnalytics(days) {
@@ -139,6 +146,30 @@ export const pueApi = {
   /** Pass the same idempotencyKey on every retry of one payment. */
   async recordAppliancePayment(id, body, idempotencyKey) {
     return (await request("POST", `/appliance-sales/${id}/payment`, body, { idempotencyKey })).sale;
+  },
+  async recordScheduledAppliancePayment(id, body, idempotencyKey) {
+    return (await request("POST", `/appliance-sales/${id}/scheduled-payment`, body, { idempotencyKey })).sale;
+  },
+  async startAppliancePaystack(id, instalmentIds) {
+    return (await request("POST", `/appliance-sales/${id}/paystack`, { instalmentIds })).checkout;
+  },
+  async verifyAppliancePaystack(id) {
+    return request("POST", `/appliance-sales/${id}/paystack/verify`, {});
+  },
+  async createReceiptUpload(id, file) {
+    const data = await request("POST", `/appliance-sales/${id}/receipt-upload`, { fileName: file.name, contentType: file.type });
+    const response = await fetch(data.upload.signedUrl, { method: "PUT", headers: { "Content-Type": file.type, "x-upsert": "false" }, body: file });
+    if (!response.ok) throw new PueApiError("The receipt could not be uploaded.", "receipt_upload_failed", response.status);
+    return data.upload.path;
+  },
+  async createRecoveryCase(id, body) {
+    return (await request("POST", `/appliance-sales/${id}/recovery-cases`, body)).item;
+  },
+  async updateRecoveryCase(id, body) {
+    return (await request("PATCH", `/appliance-recovery-cases/${id}`, body)).item;
+  },
+  async requestMeterAction(id, body) {
+    return (await request("POST", `/appliance-sales/${id}/meter-actions`, body)).item;
   },
   async endApplianceSale(id, body) {
     return (await request("POST", `/appliance-sales/${id}/end`, body)).sale;

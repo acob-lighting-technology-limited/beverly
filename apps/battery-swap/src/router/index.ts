@@ -81,6 +81,7 @@ const routes: RouteRecordRaw[] = [
   // Appliances workspace (fridges, grinders): sold to Beverly CRM customers.
   { path: '/appliances', name: 'appliances', component: AppliancesOverviewPage, meta: { title: 'Appliances', area: 'appliances' } },
   { path: '/appliance-types', name: 'appliance-types', component: RegistryPage, meta: { title: 'Appliance catalogue', resource: 'appliance-types', area: 'appliances' } },
+  { path: '/appliance-categories', name: 'appliance-categories', component: RegistryPage, meta: { title: 'Appliance categories', resource: 'appliance-categories', area: 'appliances' } },
   { path: '/appliance-units', name: 'appliance-units', component: RegistryPage, meta: { title: 'Appliance units', resource: 'appliance-units', area: 'appliances' } },
   { path: '/appliance-sales', name: 'appliance-sales', component: ApplianceSalesPage, meta: { title: 'Appliance sales', area: 'appliances' } },
   { path: '/appliance-analytics', name: 'appliance-analytics', component: ApplianceAnalyticsPage, meta: { title: 'Appliance analytics', area: 'appliances' } },
@@ -105,7 +106,7 @@ const routes: RouteRecordRaw[] = [
 ];
 
 export const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL || '/battery-swap/'),
+  history: createWebHistory(import.meta.env.BASE_URL || '/pue/'),
   routes,
   scrollBehavior() {
     return { top: 0 };

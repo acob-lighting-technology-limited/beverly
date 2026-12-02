@@ -81,13 +81,16 @@ async function runTests() {
   assert.ok(pqBody && pqBody.code === 200, "Expected code 200 in response");
   const pqData = pqBody.data;
   assert.ok(pqData.kpis, "kpis object must be returned");
-  assert.ok(typeof pqData.kpis.meanGridVoltage === "number", "meanGridVoltage must be number");
-  assert.ok(pqData.kpis.meanGridVoltage >= 200 && pqData.kpis.meanGridVoltage <= 250, "voltage in nominal range");
-  assert.ok(typeof pqData.kpis.frequency === "number", "frequency must be number");
-  assert.ok(pqData.kpis.frequency >= 49.5 && pqData.kpis.frequency <= 50.5, "frequency centered at 50Hz");
-  assert.ok(typeof pqData.kpis.avgPowerFactor === "number", "avgPowerFactor must be number");
+  // Real stored readings only: a figure is a plausible number or null, never invented.
+  const nullOrNum = (v) => v === null || typeof v === "number";
+  assert.ok(nullOrNum(pqData.kpis.meanGridVoltage), "meanGridVoltage must be number or null");
+  if (pqData.kpis.meanGridVoltage !== null) assert.ok(pqData.kpis.meanGridVoltage > 0);
+  assert.equal(pqData.kpis.frequency, null, "frequency is not supplied by the OEM feed");
+  assert.equal(pqData.kpis.phaseA.voltage, null, "per-phase voltage is not supplied by the OEM feed");
+  assert.ok(nullOrNum(pqData.kpis.avgPowerFactor), "avgPowerFactor must be number or null");
   assert.ok(Array.isArray(pqData.feeders), "feeders must be array");
   assert.ok(Array.isArray(pqData.timeSeries), "timeSeries must be array");
+  if (pqData.unavailable) assert.equal(pqData.timeSeries.length, 0, "no readings => no series");
   console.log("✓ /api/oem/telemetry/power-quality passed contract validation");
 
   // Test 2: Demand Curves
@@ -97,28 +100,12 @@ async function runTests() {
   assert.ok(dcBody && dcBody.code === 200, "Expected code 200 in load-curves");
   const dcData = dcBody.data;
   assert.ok(dcData.kpis, "kpis object must be returned in load-curves");
-  assert.ok(typeof dcData.kpis.peakDemandKw === "number", "peakDemandKw must be number");
-  assert.ok(typeof dcData.kpis.baseloadKw === "number", "baseloadKw must be number");
-  assert.ok(typeof dcData.kpis.baseloadDemandKw === "number", "baseloadDemandKw alias must be number");
-  assert.equal(dcData.kpis.baseloadDemandKw, dcData.kpis.baseloadKw, "baseloadDemandKw must equal baseloadKw");
-  assert.ok(typeof dcData.kpis.avgDemandKw === "number", "avgDemandKw must be number");
-  assert.ok(typeof dcData.kpis.meanDemandKw === "number", "meanDemandKw alias must be number");
-  assert.equal(dcData.kpis.meanDemandKw, dcData.kpis.avgDemandKw, "meanDemandKw must equal avgDemandKw");
-  assert.ok(typeof dcData.kpis.totalEnergyKwh === "number" && dcData.kpis.totalEnergyKwh > 0, "totalEnergyKwh must be positive number");
-  assert.ok(typeof dcData.kpis.loadFactor === "number" && dcData.kpis.loadFactor > 0 && dcData.kpis.loadFactor <= 100, "loadFactor must be between 0 and 100");
-  
-  // Verify baseToPeakRatio formula eliminates NaN%
-  const calculatedBaseToPeak = Math.round((dcData.kpis.baseloadDemandKw / dcData.kpis.peakDemandKw) * 100);
-  assert.ok(!isNaN(calculatedBaseToPeak), "base-to-peak ratio must not be NaN");
-  assert.ok(calculatedBaseToPeak > 0 && calculatedBaseToPeak < 100, "base-to-peak ratio in valid percentage range");
-
-  assert.ok(Array.isArray(dcData.points), "points must be array");
-  assert.equal(dcData.points.length, 96, "points must contain exactly 96 15-minute intervals for 24h");
-  assert.ok(dcData.points[0].timestamp, "first point must have timestamp for CSV/Excel export");
-  assert.ok(!isNaN(Date.parse(dcData.points[0].timestamp)), "timestamp must be valid date");
-  assert.ok(typeof dcData.points[0].peakDemandKw === "number", "points must include peakDemandKw reference");
-  assert.ok(Array.isArray(dcData.stationComparison), "stationComparison must be array");
-  assert.ok(dcData.stationComparison.length >= 8, "stationComparison must contain all mini-grid sites");
+  assert.equal(dcData.unavailable, true, "no feeder demand source => flagged unavailable");
+  for (const key of ["peakDemandKw", "baseloadKw", "avgDemandKw", "loadFactor", "totalEnergyKwh"]) {
+    assert.equal(dcData.kpis[key], null, key + " must be null, not invented");
+  }
+  assert.deepEqual(dcData.points, [], "no invented diurnal curve");
+  assert.deepEqual(dcData.stationComparison, []);
   console.log("✓ /api/oem/telemetry/load-curves passed contract validation (all KPIs, dual aliases & intervals verified)");
 
   console.log("\n=======================================================");

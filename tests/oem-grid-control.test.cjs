@@ -84,16 +84,16 @@ async function runGridControlTests() {
   assert.ok(sampleMeter.meterId, "meterId should be present");
   assert.ok(sampleMeter.customerName, "customerName should be present");
   assert.ok(sampleMeter.stationId, "stationId should be present");
-  assert.ok(["Connected", "Disconnected", "Fault"].includes(sampleMeter.relayState), `Invalid relayState: ${sampleMeter.relayState}`);
+  assert.ok(["Connected", "Disconnected", "Fault", "Unknown"].includes(sampleMeter.relayState), `Invalid relayState: ${sampleMeter.relayState}`);
   assert.ok(sampleMeter.powerLimit, "powerLimit should be present");
-  assert.ok(sampleMeter.lastRelayEvent, "lastRelayEvent should be present");
+  assert.equal(sampleMeter.powerLimit, "Not reported", "power limit is not reported by the OEM feed");
   console.log(`✓ Grid control list returned ${totalMeters} meters with valid status attributes`);
 
   // Test Summary counts
   const summary = listRes.body?.result?.summary ?? listRes.body?.data?.summary;
   assert.ok(summary, "summary must be present");
   assert.equal(summary.total, 3074, "summary total must be 3,074");
-  assert.equal(summary.connected + summary.disconnected + summary.fault, 3074, "summary sum must equal 3,074");
+  assert.equal(summary.connected + summary.disconnected + summary.fault + summary.unknown, summary.total, "summary buckets must add up");
   console.log(`✓ Grid summary: Total=${summary.total}, Connected=${summary.connected}, Disconnected=${summary.disconnected}, Fault=${summary.fault}`);
 
   // Test station filtering
@@ -117,85 +117,26 @@ async function runGridControlTests() {
   assert.equal(notFoundRes.status, 404, "Non-existent meter should return 404");
   console.log("✓ Relay switch validations passed (meter, state, reason, 404)");
 
-  // 3. Test Remote Disconnect Execution
-  console.log("\n3. Testing remote disconnect execution...");
+  // 3. No provider dispatch exists: commands must be refused, never faked as successful.
+  console.log("\n3. Testing that relay/power-limit commands are refused without provider dispatch...");
   const targetMeterId = sampleMeter.meterId;
   const disconnectRes = await callApi("/api/oem/grid-control/relay-switch", "POST", {
-    meterId: targetMeterId,
-    targetState: "off",
-    reason: "Emergency isolation",
-    operatorId: "admin",
-    authorizerId: "SUPERVISOR-OPS-402",
-    notes: "Feeder phase unbalance isolation"
+    meterId: targetMeterId, targetState: "off", reason: "Emergency isolation", operatorId: "admin", authorizerId: "SUPERVISOR-OPS-402"
   });
-  assert.equal(disconnectRes.status, 200, `Expected 200, got ${disconnectRes.status}`);
-  assert.equal(disconnectRes.body?.ok, true, "Body ok should be true");
-  assert.equal(disconnectRes.body?.state, "off", "state should be off");
-  assert.equal(disconnectRes.body?.relayState, "Disconnected", "relayState should be Disconnected");
-  assert.ok(disconnectRes.body?.commandId, "commandId should be generated");
-  assert.ok(disconnectRes.body?.executedAt, "executedAt timestamp should be returned");
-  console.log(`✓ Disconnected meter ${targetMeterId} with command lease ${disconnectRes.body.commandId}`);
+  assert.equal(disconnectRes.status, 501, `Expected 501, got ${disconnectRes.status}`);
+  assert.equal(disconnectRes.body?.ok, false);
+  assert.equal(disconnectRes.body?.commandId, undefined, "no command id may be issued");
+  const afterList = await callApi(`/api/oem/grid-control/list?searchTerm=${encodeURIComponent(targetMeterId)}`);
+  assert.equal(afterList.body?.result?.data?.[0]?.relayState, sampleMeter.relayState, "displayed state must not change");
 
-  // Verify list immediately reflects Disconnected state
-  const verifyListRes = await callApi(`/api/oem/grid-control/list?searchTerm=${encodeURIComponent(targetMeterId)}`);
-  const updatedMeter = verifyListRes.body?.result?.data?.[0];
-  assert.ok(updatedMeter, "Meter should be found in list");
-  assert.equal(updatedMeter.relayState, "Disconnected", "Relay state in list should be Disconnected");
-  assert.equal(updatedMeter.lastReason, "Emergency isolation", "Reason should be stored");
-  assert.equal(updatedMeter.lastAuthorizerId, "SUPERVISOR-OPS-402", "Authorizer should be stored");
-  console.log("✓ Meter list query immediately verified updated Disconnected relay status");
-
-  // 4. Test Remote Reconnect Execution
-  console.log("\n4. Testing remote connect (re-energization)...");
-  const connectRes = await callApi("/api/oem/grid-control/relay-switch", "POST", {
-    meterId: targetMeterId,
-    targetState: "on",
-    reason: "Customer requested maintenance",
-    operatorId: "admin",
-    authorizerId: "SUPERVISOR-OPS-402"
-  });
-  assert.equal(connectRes.status, 200, `Expected 200, got ${connectRes.status}`);
-  assert.equal(connectRes.body?.state, "on", "state should be on");
-  assert.equal(connectRes.body?.relayState, "Connected", "relayState should be Connected");
-  console.log(`✓ Re-energized meter ${targetMeterId} successfully`);
-
-  // 5. Test Power Limit / Capacity Load Limiting
-  console.log("\n5. Testing /api/oem/grid-control/power-limit...");
-  const limitMissingAmps = await callApi("/api/oem/grid-control/power-limit", "POST", {
-    meterId: targetMeterId,
-    reason: "Grid peak shaving",
-    operatorId: "admin"
-  });
+  const limitMissingAmps = await callApi("/api/oem/grid-control/power-limit", "POST", { meterId: targetMeterId, reason: "Grid peak shaving", operatorId: "admin" });
   assert.equal(limitMissingAmps.status, 400, "Missing powerLimitAmps should return 400");
-
   const limitSetRes = await callApi("/api/oem/grid-control/power-limit", "POST", {
-    meterId: targetMeterId,
-    powerLimitAmps: "1A (Lifeline 220W)",
-    reason: "Grid peak shaving",
-    operatorId: "admin",
-    authorizerId: "SUPERVISOR-OPS-402"
+    meterId: targetMeterId, powerLimitAmps: "1A (Lifeline 220W)", reason: "Grid peak shaving", operatorId: "admin"
   });
-  assert.equal(limitSetRes.status, 200, `Expected 200, got ${limitSetRes.status}`);
-  assert.equal(limitSetRes.body?.ok, true);
-  assert.equal(limitSetRes.body?.powerLimitAmps, "1A (Lifeline 220W)");
-  assert.ok(limitSetRes.body?.executedAt);
-
-  // Verify list immediately reflects new Power Limit
-  const verifyLimitList = await callApi(`/api/oem/grid-control/list?searchTerm=${encodeURIComponent(targetMeterId)}`);
-  const limitedMeter = verifyLimitList.body?.result?.data?.[0];
-  assert.equal(limitedMeter.powerLimit, "1A (Lifeline 220W)", "Power limit should reflect 1A Lifeline");
-  console.log(`✓ Power limit successfully throttled to '1A (Lifeline 220W)' and verified in list`);
-
-  // Restore to Unlimited
-  const resetLimitRes = await callApi("/api/oem/grid-control/power-limit", "POST", {
-    meterId: targetMeterId,
-    powerLimitAmps: "Unlimited",
-    reason: "Normal operations restored",
-    operatorId: "admin"
-  });
-  assert.equal(resetLimitRes.status, 200);
-  assert.equal(resetLimitRes.body?.powerLimitAmps, "Unlimited (60A)");
-  console.log("✓ Power limit successfully reset to Unlimited");
+  assert.equal(limitSetRes.status, 501);
+  assert.equal(limitSetRes.body?.ok, false);
+  console.log("✓ Commands refused with 501; no fabricated success and no state change");
 
   console.log("\n=======================================================");
   console.log("🎉 ALL GRID CONTROL REMOTE RELAY API TESTS PASSED! 🎉");

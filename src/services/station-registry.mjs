@@ -91,6 +91,18 @@ export async function fetchStationOptions({ force = false } = {}) {
   return inFlight;
 }
 
+/** Station options belonging to one OEM (slug or id); entries with no OEM tag are kept. */
+export async function fetchStationOptionsForOem(oem, options = {}) {
+  const all = await fetchStationOptions(options);
+  const slug = String(oem?.slug || "").trim().toLowerCase();
+  const id = String(oem?.id || "").trim().toLowerCase();
+  if (!slug && !id) return all;
+  return all.filter((o) => {
+    if (!o.oemSlug && !o.oemId) return true;
+    return (slug && o.oemSlug.toLowerCase() === slug) || (id && o.oemId.toLowerCase() === id);
+  });
+}
+
 export async function fetchStations(options = {}) {
   return (await fetchStationOptions(options)).map((station) => station.stationId);
 }

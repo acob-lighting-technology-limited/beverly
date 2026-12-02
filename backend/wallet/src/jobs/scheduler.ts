@@ -22,6 +22,7 @@ import {
     PAYMENT_STATUS,
 } from '../services/payment-status.js';
 import { fulfillSuccessfulPaystackTransaction, markUnsuccessfulPaystackTransaction } from '../services/payment-transactions.js';
+import { processApplianceOverdues } from '../services/pue-appliance-overdue.js';
 
 export async function sweepApprovedFundingCredits(): Promise<{
     checked: number;
@@ -254,6 +255,34 @@ export async function reconcileAmbiguousOemCommands(limit = 25): Promise<{
                         .in('status', ['dispatching', 'delivery_pending_review', 'hold_active', 'delivered'])
                         .select('id');
                     if (orderUpdate.error || !orderUpdate.data?.length) throw new Error('Purchase order unavailable for reconciliation');
+
+                    // The customer was credited by the provider; make sure they also get a receipt.
+                    try {
+                        const { data: po } = await adminClient.from('purchase_orders').select('*').eq('id', poId).maybeSingle();
+                        if (po && !po.receipt_id) {
+                            const { createReceipt } = await import('../services/vending.js');
+                            const receipt = await createReceipt({
+                                purchaseOrderId: poId,
+                                payload: {
+                                    receiptNumber: `BV-${String(poId).replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+                                    customerId: po.customer_id,
+                                    customerName: po.customer_name,
+                                    meterId: po.meter_id,
+                                    stationId: po.station_id,
+                                    tariffId: po.tariff_id,
+                                    amountMinor: po.amount_minor,
+                                    grossAmountMinor: po.amount_minor,
+                                    token: null,
+                                    providerReference: outcome.providerReference,
+                                    deliveryState: 'payment_processed_delivery_unconfirmed',
+                                    purchaseMode: po.purchase_mode,
+                                },
+                            });
+                            await adminClient.from('purchase_orders').update({ receipt_id: receipt.id }).eq('id', poId);
+                        }
+                    } catch (receiptError) {
+                        console.error(`[JOB:oem-command-reconcile] receipt failed for ${poId}:`, receiptError);
+                    }
                 } else throw new Error('Purchase order missing for reconciliation');
                 const commandUpdate = await adminClient.from('oem_commands').update({
                     status: 'succeeded', provider_reference: outcome.providerReference,
@@ -562,6 +591,11 @@ export async function processRefundExpiry(): Promise<void> {
         .eq('status', 'pending');
     if (error) throw error;
     console.warn(`[JOB:refund-expiry] expired ${ids.length} refund requests pending >7 days`);
+}
+
+export async function sweepApplianceOverdues(): Promise<void> {
+    const result = await processApplianceOverdues();
+    if (result.checked) console.info(`[JOB:appliance-overdue] checked=${result.checked} cases=${result.cases} meter_requests=${result.meterRequests}`);
 }
 
 // ── Scheduler init ─────────────────────────────────────────────────────────────

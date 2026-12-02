@@ -5,15 +5,10 @@
         <h1 class="reg-title">{{ config.title }}</h1>
         <p class="reg-blurb">{{ config.blurb }}</p>
       </div>
-      <button
-        v-if="canEdit"
-        type="button"
-        class="reg-btn reg-btn--primary"
-        data-testid="registry-add"
-        @click="openForm(null)"
-      >
-        Add {{ config.singular }}
-      </button>
+      <div class="reg-actions">
+        <button v-if="canImport" type="button" class="reg-btn" data-testid="registry-import" @click="importOpen = true">Import CSV</button>
+        <button v-if="canEdit" type="button" class="reg-btn reg-btn--primary" data-testid="registry-add" @click="openForm(null)">Add {{ config.singular }}</button>
+      </div>
     </header>
 
     <div class="reg-tools">
@@ -28,7 +23,17 @@
           @input="onSearch"
         />
       </label>
+      <select v-if="resource === 'appliance-units'" v-model="typeFilter" class="reg-input" aria-label="Filter by appliance" data-testid="registry-type-filter" @change="applyFilters">
+        <option value="">All appliances</option>
+        <option v-for="option in store.optionList('appliance-types')" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+      <select v-if="resource === 'appliance-units'" v-model="statusFilter" class="reg-input" aria-label="Filter by status" data-testid="registry-status-filter" @change="applyFilters">
+        <option value="">All statuses</option><option value="in_stock">In stock</option><option value="sold">Sold</option><option value="faulty">Faulty</option><option value="retired">Retired</option>
+      </select>
       <span class="reg-count" aria-live="polite">{{ list.total }} {{ list.total === 1 ? 'record' : 'records' }}</span>
+    </div>
+    <div v-if="resource === 'appliance-units' && store.stockSummary" class="reg-stock-strip" data-testid="stock-summary">
+      <span><b>{{ store.stockSummary.total }}</b> total</span><span><b>{{ store.stockSummary.inStock }}</b> in stock</span><span><b>{{ store.stockSummary.sold }}</b> sold</span><span><b>{{ store.stockSummary.faulty }}</b> faulty</span><span><b>{{ store.stockSummary.retired }}</b> retired</span>
     </div>
 
     <p v-if="toast" class="reg-toast" role="status" data-testid="registry-toast">{{ toast }}</p>
@@ -132,6 +137,11 @@
           <p v-if="field.help" class="reg-help">{{ field.help }}</p>
         </div>
 
+        <div v-if="resource === 'appliance-types'" class="reg-field">
+          <label class="reg-label" for="inline-category">New category name</label>
+          <input id="inline-category" v-model.trim="categoryName" class="reg-input" maxlength="80" data-testid="inline-category-name" />
+          <button type="button" class="reg-btn" :disabled="saving || categoryName.length < 2" data-testid="inline-category-add" @click="addCategory">Add and select category</button>
+        </div>
         <ul v-if="problems.length" class="reg-problems" role="alert" data-testid="registry-form-problems">
           <li v-for="problem in problems" :key="problem">{{ problem }}</li>
         </ul>
@@ -142,6 +152,18 @@
             {{ saving ? 'Saving…' : 'Save' }}
           </button>
         </div>
+      </form>
+    </div>
+
+    <div v-if="importOpen" class="reg-overlay" @click.self="importOpen = false" @keydown.esc="importOpen = false">
+      <form class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title" data-testid="registry-import-form" @submit.prevent="submitImport">
+        <h2 id="import-title" class="reg-dialog-title">Import {{ config.title.toLowerCase() }}</h2>
+        <p class="reg-help">Upload up to 500 rows. Download the template first; IDs must match existing Beverly records.</p>
+        <button type="button" class="reg-btn" data-testid="registry-import-template" @click="downloadTemplate">Download CSV template</button>
+        <div class="reg-field"><label class="reg-label" for="registry-import-file">CSV file</label><input id="registry-import-file" type="file" accept=".csv,text/csv" class="reg-input" data-testid="registry-import-file" @change="chooseImport" /></div>
+        <p v-if="importRows.length" class="reg-help">{{ importRows.length }} rows ready to import.</p>
+        <ul v-if="importProblems.length" class="reg-problems" role="alert"><li v-for="problem in importProblems" :key="problem">{{ problem }}</li></ul>
+        <div class="reg-dialog-actions"><button type="button" class="reg-btn" @click="importOpen = false">Cancel</button><button type="submit" class="reg-btn reg-btn--primary" :disabled="importSaving || !importRows.length" data-testid="registry-import-save">{{ importSaving ? 'Importing…' : 'Import records' }}</button></div>
       </form>
     </div>
   </section>
@@ -159,6 +181,7 @@ import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { nairaFromMinor } from "../services/pue-api.js";
 import { RESOURCES, formToBody, initialForm, validateForm } from "../services/registry-config.js";
+import { importTemplate, parsePueImport } from "../services/pue-import.js";
 
 const route = useRoute();
 const store = usePueRegistryStore();
@@ -167,6 +190,7 @@ const auth = useBatterySwapAuthStore();
 /** Mirrors backend PUE_OPERATOR_ROLES; the server enforces it regardless. */
 const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
 const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canImport = computed(() => canEdit.value && ["riders", "appliance-units"].includes(resource.value));
 
 const resource = computed(() => String(route.meta.resource));
 const config = computed(() => RESOURCES[resource.value]);
@@ -178,23 +202,67 @@ const search = ref("");
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(list.value.total / store.pageSize)));
 const toast = ref("");
+const typeFilter = ref("");
+const statusFilter = ref("");
+const importOpen = ref(false);
+const importRows = ref([]);
+const importProblems = ref([]);
+const importSaving = ref(false);
 
 const formOpen = ref(false);
 const editingId = ref(null);
 const form = reactive({});
 const problems = ref([]);
 const saving = ref(false);
+const categoryName = ref("");
+
+async function addCategory() {
+  const name = categoryName.value;
+  const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!/^[a-z][a-z0-9-]{1,39}$/.test(key)) {
+    problems.value = ["Use a category name that starts with a letter and produces a key of 2 to 40 characters."];
+    return;
+  }
+  saving.value = true;
+  problems.value = [];
+  try {
+    await store.save("appliance-categories", { name, key });
+    form.category = key;
+    categoryName.value = "";
+  } catch (failure) {
+    problems.value = [failure.message];
+  } finally {
+    saving.value = false;
+  }
+}
 
 let searchTimer = null;
 let toastTimer = null;
 
 function reload() {
-  return store.load(resource.value, { page: page.value, q: search.value });
+  return store.load(resource.value, { page: page.value, q: search.value, typeId: typeFilter.value, status: statusFilter.value });
 }
+function applyFilters() { page.value = 1; reload(); }
 function onSearch() {
   clearTimeout(searchTimer);
   // 300 ms debounce per the table standard.
   searchTimer = setTimeout(() => { page.value = 1; reload(); }, 300);
+}
+
+async function chooseImport(event) {
+  importProblems.value = [];
+  try { importRows.value = await parsePueImport(event.target.files?.[0], resource.value); }
+  catch (failure) { importRows.value = []; importProblems.value = [failure.message]; }
+}
+function downloadTemplate() {
+  const blob = new Blob([importTemplate(resource.value)], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${resource.value}-import-template.csv`; link.click(); URL.revokeObjectURL(link.href);
+}
+async function submitImport() {
+  importSaving.value = true; importProblems.value = [];
+  try { const result = await store.importRows(resource.value, importRows.value); importOpen.value = false; importRows.value = []; flash(`${result.imported} records imported.`); await reload(); }
+  catch (failure) { importProblems.value = [failure.message]; }
+  finally { importSaving.value = false; }
 }
 function goTo(next) {
   page.value = next;
@@ -220,6 +288,7 @@ function lookupsNeeded() {
 }
 
 async function openForm(row) {
+  categoryName.value = "";
   editingId.value = row ? row.id : null;
   for (const key of Object.keys(form)) delete form[key];
   Object.assign(form, initialForm(config.value, row));
@@ -259,12 +328,19 @@ watch(
   resource,
   async () => {
     search.value = "";
+    typeFilter.value = ""; statusFilter.value = ""; importOpen.value = false;
     page.value = 1;
     formOpen.value = false;
-    await Promise.all([reload(), ...lookupsNeeded().map((name) => store.loadOptions(name))]);
+    await Promise.all([reload(), ...lookupsNeeded().map((name) => store.loadOptions(name)), ...(resource.value === "appliance-units" ? [store.loadStockSummary()] : [])]);
   },
   { immediate: true }
 );
 
 onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(toastTimer); });
 </script>
+
+<style scoped>
+.reg-stock-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.reg-stock-strip span { padding: 8px 12px; border: 1px solid var(--acob-line); border-radius: 999px; background: var(--acob-surface); font-size: 13px; }
+.reg-stock-strip b { font-variant-numeric: tabular-nums; }
+</style>

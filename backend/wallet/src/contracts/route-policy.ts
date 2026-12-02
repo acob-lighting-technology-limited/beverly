@@ -37,6 +37,7 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/customer/kyc/basic-info'), post('/api/v1/customer/kyc/tier1'), post('/api/v1/customer/kyc/tier1/submit'), post('/api/v1/customer/kyc/tier2/nin'), post('/api/v1/customer/kyc/tier2/submit'), post('/api/v1/customer/kyc/documents/upload-url'), post('/api/v1/customer/kyc/documents/:id/activate'), post('/api/v1/customer/meters'), del('/api/v1/customer/meters/:id'),
     post('/api/v1/customer/wallet/fund', { money: true }), post('/api/v1/customer/payments/:reference/verify', { money: true }), post('/api/v1/customer/purchase/preview'), post('/api/v1/customer/purchase', { money: true }), post('/api/v1/customer/purchase/step-up-verify'), post('/api/v1/customer/purchase/:purchaseOrderId/remote-send'),
     post('/api/v1/customer/meter-orders', { money: true }), post('/api/v1/customer/meter-orders/:id/verify-payment', { money: true }),
+    post('/api/v1/customer/appliance-payments/:id/checkout', { money: true }), post('/api/v1/customer/appliance-payments/:id/verify', { money: true }),
     post('/api/v1/customer/disputes'), post('/api/v1/customer/disputes/:id/messages'), post('/api/v1/customer/support/tickets'), post('/api/v1/customer/support/tickets/:id/messages'), post('/api/v1/customer/support/chat/session'), post('/api/v1/customer/support/chat/:id/messages'), post('/api/v1/customer/support/chat/:id/end'), post('/api/v1/customer/support/chat/:id/escalate'),
     post('/api/v1/customer/receipts/:id/resend-sms'), post('/api/v1/customer/privacy/data-export'), post('/api/v1/customer/privacy/delete-account'), del('/api/v1/customer/privacy/delete-account'), post('/api/v1/customer/notifications/read-all'), patch('/api/v1/customer/notifications/:id/read'), put('/api/v1/customer/notifications/preferences'), post('/api/v1/customer/pwa-installed'), post('/api/v1/customer/usage/remote-read'),
     ...['setup/start', 'setup/verify', 'setup/reset', 'challenge/verify', 'recovery/regenerate', 'disable'].map((path) => post(`/api/v1/admin/mfa/${path}`)),
@@ -59,6 +60,7 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/pue/yunhe/query'), post('/api/v1/pue/yunhe/command'),
     // Beverly PUE registry (own rider CRM): create/update records, sell and end bike assignments. No money moves here.
     post('/api/v1/pue/registry/:resource'), patch('/api/v1/pue/registry/:resource/:id'),
+    post('/api/v1/pue/registry/riders/import'), post('/api/v1/pue/appliances/units/import'),
     post('/api/v1/pue/assignments'), post('/api/v1/pue/assignments/:id/end'),
     // Beverly PUE swaps. Payment, online checkout, verify and cancel (which records a refund) move money.
     patch('/api/v1/pue/settings'), post('/api/v1/pue/swaps'), post('/api/v1/pue/swaps/:id/complete'),
@@ -67,6 +69,9 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     // Beverly PUE appliances. Selling takes a deposit and payments are money received; the rest moves no money.
     post('/api/v1/pue/appliances/:resource'), patch('/api/v1/pue/appliances/:resource/:id'),
     post('/api/v1/pue/appliance-sales', { money: true }), post('/api/v1/pue/appliance-sales/:id/payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/end'),
+    post('/api/v1/pue/appliance-sales/:id/scheduled-payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/receipt-upload'),
+    post('/api/v1/pue/appliance-sales/:id/paystack', { money: true }), post('/api/v1/pue/appliance-sales/:id/paystack/verify', { money: true }),
+    post('/api/v1/pue/appliance-sales/:id/recovery-cases'), patch('/api/v1/pue/appliance-recovery-cases/:id'), post('/api/v1/pue/appliance-sales/:id/meter-actions'),
     post('/api/v1/pue/appliance-faults'), patch('/api/v1/pue/appliance-faults/:id'),
     // Beverly AI — chat completions, audio transcription (no money writes)
     post('/api/v1/acobot/chat'), post('/api/v1/acobot/transcribe'),

@@ -586,12 +586,12 @@ export async function previewCustomerPurchase(meterId: string, amountMinor: numb
         vendingStrategy: isDirectCreditMeter(meter) ? 'direct_credit' : 'sts_token',
         units: isDirectCreditMeter(meter) ? null : preview.units,
         tariffRate: isDirectCreditMeter(meter) ? null : preview.effectivePricePerKwh,
-        vatMinor: isDirectCreditMeter(meter) ? null : preview.taxAmountMinor,
+        vatMinor: preview.taxAmountMinor,
         serviceChargeMinor: 0,
-        netMinor: isDirectCreditMeter(meter) ? null : preview.energyAmountMinor,
+        netMinor: preview.energyAmountMinor,
         grossAmountMinor: preview.grossAmountMinor,
-        energyAmountMinor: isDirectCreditMeter(meter) ? null : preview.energyAmountMinor,
-        vatRateBasisPoints: isDirectCreditMeter(meter) ? null : preview.vatRateBasisPoints,
+        energyAmountMinor: preview.energyAmountMinor,
+        vatRateBasisPoints: preview.vatRateBasisPoints,
     };
 }
 

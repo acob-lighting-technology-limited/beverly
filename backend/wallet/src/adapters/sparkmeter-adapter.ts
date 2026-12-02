@@ -15,7 +15,7 @@ import { OemContractError } from '@beverly/oem-contracts';
 import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
 import { validateOemEndpoint } from '../services/oem-endpoint-security.js';
-import { buildSparkMeterAuthHeaders } from './sparkmeter-v1.js';
+import { assertSafeMeterReference, buildSparkMeterAuthHeaders } from './sparkmeter-v1.js';
 import {
     lookupSparkMeterPayment,
     submitSparkMeterPayment,
@@ -36,6 +36,18 @@ const customerResponse = z.object({
                 state: z.string().nullable().optional(),
             }).nullable().optional(),
         })).max(100),
+    }),
+});
+
+const tariffResponse = z.object({
+    errors: z.array(z.unknown()).length(0),
+    data: z.object({
+        id: z.string().min(1),
+        name: z.string().nullable().optional(),
+        electricity_rate: z.object({
+            value: z.union([z.string(), z.number()]).nullable().optional(),
+            unit: z.string().nullable().optional(),
+        }).nullable().optional(),
     }),
 });
 
@@ -137,6 +149,31 @@ export class SparkMeterAdapter implements MeterOemAdapter {
             })) };
     }
 
+    /** Read-only Koios v1 `GET /api/v1/tariffs/{tariff_id}`; display metadata only, never used for pricing. */
+    async readTariff(input: { installationId: string; tariffId: string }) {
+        if (input.installationId !== this.installationId || !input.tariffId.trim()) {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Invalid tariff scope');
+        }
+        const origin = await validateOemEndpoint(this.baseUrl, this.approvedHostnames);
+        const url = new URL(`/api/v1/tariffs/${encodeURIComponent(input.tariffId)}`, origin);
+        const response = await (this.fetchFn ?? fetch)(url.toString(), {
+            method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000),
+            headers: { Accept: 'application/json', ...buildSparkMeterAuthHeaders(this.apiKey, this.apiSecret) },
+        });
+        if (!response.ok) throw new OemContractError('OEM_INSTALLATION_INVALID', 'Provider tariff unavailable');
+        const body = tariffResponse.safeParse(await response.json().catch(() => null));
+        if (!body.success || body.data.data.id !== input.tariffId) {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Provider tariff data invalid');
+        }
+        const tariff = body.data.data;
+        return {
+            id: tariff.id,
+            name: tariff.name?.trim() || null,
+            rate: tariff.electricity_rate && tariff.electricity_rate.value != null
+                ? { value: String(tariff.electricity_rate.value), unit: tariff.electricity_rate.unit ?? null } : null,
+        };
+    }
+
     async listStations(query: PageQuery): Promise<Page<CanonicalStation>> {
         if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100) {
             throw new OemContractError('OEM_INSTALLATION_INVALID', 'Invalid station page size');
@@ -168,11 +205,17 @@ export class SparkMeterAdapter implements MeterOemAdapter {
         if (input.installationId !== this.installationId) {
             throw new OemContractError('OEM_INSTALLATION_INVALID', 'Installation does not match adapter');
         }
+        let meterRef: string;
+        try {
+            meterRef = assertSafeMeterReference(input.externalMeterId);
+        } catch {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Meter reference is invalid');
+        }
         const { data, error } = await this.db
             .from('oem_inventory_meters')
             .select('external_id, site_id, status')
             .eq('oem_installation_id', input.installationId)
-            .or(`external_id.eq.${input.externalMeterId},serial.eq.${input.externalMeterId}`)
+            .or(`external_id.eq.${meterRef},serial.eq.${meterRef}`)
             .eq('status', 'active')
             .maybeSingle();
 
@@ -200,11 +243,17 @@ export class SparkMeterAdapter implements MeterOemAdapter {
             );
         }
 
+        let meterRef: string;
+        try {
+            meterRef = assertSafeMeterReference(command.externalMeterId);
+        } catch {
+            throw new OemContractError('OEM_INSTALLATION_INVALID', 'Meter reference is invalid');
+        }
         const { data: meter, error } = await this.db
             .from('oem_inventory_meters')
             .select('external_id, customer_external_id, site_id')
             .eq('oem_installation_id', command.installationId)
-            .or(`external_id.eq.${command.externalMeterId},serial.eq.${command.externalMeterId}`)
+            .or(`external_id.eq.${meterRef},serial.eq.${meterRef}`)
             .eq('status', 'active')
             .maybeSingle();
 

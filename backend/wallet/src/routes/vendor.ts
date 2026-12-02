@@ -1367,8 +1367,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         try {
             const preview = await previewPurchaseWithPolicy(body.amountMinor, meter.tariffId);
             if (isDirectCreditMeter(meter)) {
-                return { meter, preview: { ...preview, units: null, effectivePricePerKwh: null,
-                    energyAmountMinor: null, taxAmountMinor: null, vatRateBasisPoints: null } };
+                // Units/price are local-tariff concepts SparkMeter does not use; the VAT split is real.
+                return { meter, preview: { ...preview, units: null, effectivePricePerKwh: null } };
             }
             return { meter, preview };
         } catch (e: any) {
@@ -1394,8 +1394,9 @@ const route: FastifyPluginAsync = async (fastify) => {
             if (isDirectCreditMeter(meter)) {
                 return {
                     liveWrite: false, vendingStrategy: 'direct_credit', meter,
-                    preview: { amountMinor: preview.grossAmountMinor, currency: 'NGN', units: null },
-                    payment: buildSparkMeterPaymentRequest({ commandId: reference, amountMinor: preview.grossAmountMinor,
+                    preview: { amountMinor: preview.grossAmountMinor, creditAmountMinor: preview.energyAmountMinor,
+                        vatAmountMinor: preview.taxAmountMinor, currency: 'NGN', units: null },
+                    payment: buildSparkMeterPaymentRequest({ commandId: reference, amountMinor: preview.energyAmountMinor,
                         currency: 'NGN', settlementCurrency: 'NGN', externalCustomerId: meter.customerId }),
                     tokenGeneration: null, remoteSend: null,
                 };

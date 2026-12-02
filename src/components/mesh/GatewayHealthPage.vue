@@ -75,7 +75,7 @@
           <span class="ghp-kpi-total">/ {{ summary.totalGateways }}</span>
         </div>
         <p class="ghp-kpi-sub">
-          100% operational across all 8 mini-grid powerhouse base stations.
+          {{ summary.totalGateways ? `${summary.onlineGateways} of ${summary.totalGateways} base stations reporting online.` : 'No gateway telemetry source is connected.' }}
         </p>
       </div>
 

@@ -66,7 +66,7 @@ export const routeManifest = [
   { group: "Battery Swap", hideFromSidebar: true, title: "Rider Lease CRM", hash: "#/battery-swap/crm", apis: ["/api/battery/businessGateway"], columns: [], actions: ["Refresh", "Record Payment"], isCustomPage: true, customComponent: "BsvCrmPage", roles: ["super-admin", "admin", "operations-manager", "operations-officer", "account"] },
   { group: "Battery Swap", hideFromSidebar: true, title: "Swap Stations & Racks", hash: "#/battery-swap/stations", apis: ["/api/battery/businessGateway"], columns: [], actions: ["Refresh", "Swap Battery"], isCustomPage: true, customComponent: "BsvStationsPage", roles: ["super-admin", "admin", "operations-manager", "operations-officer", "account"] },
   { group: "Battery Swap", hideFromSidebar: true, title: "Battery Diagnostics Lab", hash: "#/battery-swap/diagnostics", apis: ["/api/battery/commandGateway"], columns: [], actions: ["Refresh", "Reboot DTU"], isCustomPage: true, customComponent: "BsvDiagnosticsPage", roles: ["super-admin", "admin", "operations-manager", "operations-officer", "account"] },
-  { group: "Battery Swap", title: "PUE Portal", hash: "#/pue", apis: [], columns: [], actions: [], external: true, externalUrl: "/battery-swap/", devExternalUrl: "http://localhost:5177/", roles: ["super-admin", "admin", "operations-manager", "operations-officer", "account"] },
+  { group: "Battery Swap", title: "PUE Portal", hash: "#/pue", apis: [], columns: [], actions: [], external: true, externalUrl: "/pue/", devExternalUrl: "http://localhost:5177/", roles: ["super-admin", "admin", "operations-manager", "operations-officer", "account"] },
 ];
 
 const referenceVisibleHashes = new Set([

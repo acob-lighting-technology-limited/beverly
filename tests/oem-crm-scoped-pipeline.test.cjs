@@ -233,9 +233,10 @@ async function testApiReferenceScoping() {
   const firstCust = customers[0];
   assert(firstCust.customerId, "customerId must be present");
   assert(firstCust.name, "name must be present");
-  assert(firstCust.creditBalance && firstCust.creditBalance.startsWith("₦"), "creditBalance must start with ₦");
-  assert.equal(typeof firstCust.burnRateKwhPerDay, "number", "burnRateKwhPerDay must be a number");
-  assert.equal(typeof firstCust.daysRemaining, "number", "daysRemaining must be a number");
+  // No real direct-credit balance source yet: null, never a derived figure.
+  assert.equal(firstCust.creditBalance, null, "creditBalance must be null until a real source exists");
+  assert.equal(firstCust.burnRateKwhPerDay, null);
+  assert.equal(firstCust.daysRemaining, null);
   console.log(`✓ /api/customer/read returned ${custTotal} SparkMeter customers mapped to canonical table shape (including direct credit balance)`);
 
   // D. SparkMeter Account Read
@@ -248,9 +249,9 @@ async function testApiReferenceScoping() {
   assert(firstAcct.accountId, "accountId must be present");
   assert(firstAcct.customerId, "customerId must be present");
   assert(firstAcct.meterId, "meterId must be present");
-  assert(firstAcct.creditBalance && firstAcct.creditBalance.startsWith("₦"), "creditBalance must start with ₦");
-  assert.equal(typeof firstAcct.burnRateKwhPerDay, "number", "burnRateKwhPerDay must be a number");
-  assert.equal(typeof firstAcct.daysRemaining, "number", "daysRemaining must be a number");
+  assert.equal(firstAcct.creditBalance, null, "creditBalance must be null until a real source exists");
+  assert.equal(firstAcct.burnRateKwhPerDay, null);
+  assert.equal(firstAcct.daysRemaining, null);
   console.log(`✓ /api/account/read returned ${acctTotal} SparkMeter customer-meter accounts (including direct credit balance)`);
 
   // E. Calinmeter Station Read (Regression check)

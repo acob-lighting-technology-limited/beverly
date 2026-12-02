@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { logAction } from '../services/audit.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import {
-    assignBike, createRegistry, endAssignment, isRegistryResource, listAssignments, listRegistry,
+    assignBike, createRegistry, endAssignment, importRiders, isRegistryResource, listAssignments, listRegistry,
     PueRegistryError, updateRegistry,
 } from '../services/pue-registry.js';
 
@@ -55,6 +55,16 @@ const route: FastifyPluginAsync = async (fastify) => {
             const created = await createRegistry(resource, req.body, actor.userId) as { id: string };
             await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: `pue.${resource}.created`, targetType: `pue_${resource}`, targetId: created.id });
             return reply.code(201).send({ ok: true, item: created });
+        } catch (error) { return fail(reply, error); }
+    });
+
+    fastify.post('/registry/riders/import', async (req, reply) => {
+        const actor = req.actor!;
+        if (!operatorOnly(actor.role, reply)) return undefined;
+        try {
+            const result = await importRiders(req.body, actor.userId);
+            await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: 'pue.riders.imported', targetType: 'pue_riders', targetId: 'bulk', after: { imported: result.imported } });
+            return reply.code(201).send({ ok: true, ...result });
         } catch (error) { return fail(reply, error); }
     });
 
