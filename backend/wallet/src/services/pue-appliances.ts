@@ -158,7 +158,7 @@ export async function searchCustomers(q: string) {
     const selectCols = 'id, full_name, name, customer_name, phone, email, status';
     const found = new Map<string, Record<string, unknown>>();
     const byText = await adminClient.from('customers').select(selectCols)
-        .or(`full_name.ilike.%${safe}%,name.ilike.%${safe}%,customer_name.ilike.%${safe}%,phone.ilike.%${safe}%,email.ilike.%${safe}%`).limit(10);
+        .or(`full_name.ilike.%${safe}%,name.ilike.%${safe}%,customer_name.ilike.%${safe}%,phone.ilike.%${safe}%,email.ilike.%${safe}%`).limit(30);
     if (byText.error) throw mapDbError(byText.error);
     for (const row of byText.data ?? []) found.set((row as { id: string }).id, row as Record<string, unknown>);
 
@@ -172,14 +172,17 @@ export async function searchCustomers(q: string) {
     const ids = [...found.keys()];
     const meters = await customerAccountMeters(ids, null);
     const meterMatches = new Set<unknown>(byMeter.map((row) => row.customer_id));
-    return [...found.values()].sort((a, b) => Number(meterMatches.has(b.id)) - Number(meterMatches.has(a.id))).slice(0, 10).map((c) => ({
-        id: c.id,
-        full_name: c.full_name || c.name || c.customer_name || null,
-        phone: c.phone || null,
-        email: c.email || null,
-        status: c.status,
-        meters: meters.filter((meter) => meter.customer_id === c.id).map((meter) => meter.meter_id).sort(),
-    }));
+    return [...found.values()]
+        .map((c) => ({
+            id: c.id,
+            full_name: c.full_name || c.name || c.customer_name || null,
+            phone: c.phone || null,
+            email: c.email || null,
+            status: c.status,
+            meters: meters.filter((meter) => meter.customer_id === c.id).map((meter) => meter.meter_id).sort(),
+        }))
+        .sort((a, b) => (Number(meterMatches.has(b.id)) - Number(meterMatches.has(a.id))) || (Number(b.meters.length > 0) - Number(a.meters.length > 0)))
+        .slice(0, 10);
 }
 
 // ── Sales ───────────────────────────────────────────────────────────────────────────────────────
