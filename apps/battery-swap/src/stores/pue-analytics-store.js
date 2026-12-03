@@ -16,7 +16,9 @@ export const usePueAnalyticsStore = defineStore("pue-analytics", {
     swapsError: null,
     appliances: null,
     appliancesLoading: false,
-    appliancesError: null
+    appliancesError: null,
+    noticeActivity: null,
+    noticeActivityError: null
   }),
 
   actions: {
@@ -32,6 +34,12 @@ export const usePueAnalyticsStore = defineStore("pue-analytics", {
       } finally {
         this.swapsLoading = false;
       }
+    },
+
+    async loadNoticeActivity() {
+      this.noticeActivityError = null;
+      try { this.noticeActivity = await pueApi.listApplianceNoticeActivity(); }
+      catch (error) { this.noticeActivity = []; this.noticeActivityError = error.message; }
     },
 
     async loadAppliances(days = this.days) {
