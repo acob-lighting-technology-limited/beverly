@@ -1155,47 +1155,17 @@ export default {
 }
 
 .main-container::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  z-index: 949;
-  background:
-    radial-gradient(circle at 88% 7%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 17rem),
-    linear-gradient(180deg, color-mix(in srgb, var(--bg-page) 18%, transparent), color-mix(in srgb, var(--bg-page) 34%, transparent));
-  backdrop-filter: blur(0) saturate(100%);
-  -webkit-backdrop-filter: blur(0) saturate(100%);
-  transition:
-    opacity var(--transition-fast),
-    backdrop-filter var(--transition-fast),
-    -webkit-backdrop-filter var(--transition-fast);
+  content: ""; position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 949;
+  background: radial-gradient(circle at 88% 7%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 17rem), linear-gradient(180deg, color-mix(in srgb, var(--bg-page) 18%, transparent), color-mix(in srgb, var(--bg-page) 34%, transparent));
+  backdrop-filter: blur(0) saturate(100%); -webkit-backdrop-filter: blur(0) saturate(100%);
+  transition: opacity var(--transition-fast), backdrop-filter var(--transition-fast), -webkit-backdrop-filter var(--transition-fast);
 }
-
-.bw-account-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 950;
-  background: transparent;
-}
-
-.main-container--account-menu-open::before {
-  opacity: 1;
-  backdrop-filter: blur(4px) saturate(108%);
-  -webkit-backdrop-filter: blur(4px) saturate(108%);
-}
-
-.main-container--account-menu-open :deep(.content-page) {
-  filter: saturate(0.94) brightness(0.97);
-  transition: filter var(--transition-fast);
-}
-
+.bw-account-scrim { position: fixed; inset: 0; z-index: 950; background: transparent; }
+.main-container--account-menu-open::before { opacity: 1; backdrop-filter: blur(4px) saturate(108%); -webkit-backdrop-filter: blur(4px) saturate(108%); }
+.main-container--account-menu-open :deep(.content-page) { filter: saturate(0.94) brightness(0.97); transition: filter var(--transition-fast); }
 .main-container--account-menu-open :deep(.fixed-header .breadcrumb),
 .main-container--account-menu-open :deep(.fixed-header .tags-view-container),
-.main-container--account-menu-open :deep(.fixed-header .right-menu > :not(.bw-account-menu)) {
-  filter: saturate(0.92) brightness(0.96);
-  transition: filter var(--transition-fast);
-}
+.main-container--account-menu-open :deep(.fixed-header .right-menu > :not(.bw-account-menu)) { filter: saturate(0.92) brightness(0.96); transition: filter var(--transition-fast); }
 
 .main-container--account-menu-open :deep(.fixed-header .navbar) { position: relative; z-index: 1005; }
 .main-container--account-menu-open :deep(.fixed-header .tags-view-container) { position: relative; z-index: 960; }
