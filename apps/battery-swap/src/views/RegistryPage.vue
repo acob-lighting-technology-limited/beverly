@@ -6,7 +6,7 @@
         <p class="reg-blurb">{{ config.blurb }}</p>
       </div>
       <div class="reg-actions">
-        <button v-if="canImport" type="button" class="reg-btn" data-testid="registry-import" @click="importOpen = true">Import CSV</button>
+        <button v-if="canImport" type="button" class="reg-btn" data-testid="registry-import" @click="openImport">Import CSV</button>
         <button v-if="canEdit" type="button" class="reg-btn reg-btn--primary" data-testid="registry-add" @click="openForm(null)">Add {{ config.singular }}</button>
       </div>
     </header>
@@ -48,13 +48,13 @@
         <thead>
           <tr>
             <th v-for="column in config.columns" :key="column.key" scope="col">{{ column.label }}</th>
-            <th v-if="canEdit" scope="col"><span class="reg-sr">Actions</span></th>
+            <th v-if="canEdit || resource === 'appliance-units'" scope="col"><span class="reg-sr">Actions</span></th>
           </tr>
         </thead>
         <tbody v-if="loading">
           <tr v-for="n in 5" :key="n" class="reg-skeleton-row" aria-hidden="true">
             <td v-for="column in config.columns" :key="column.key"><span class="reg-skeleton" /></td>
-            <td v-if="canEdit"><span class="reg-skeleton" /></td>
+            <td v-if="canEdit || resource === 'appliance-units'"><span class="reg-skeleton" /></td>
           </tr>
         </tbody>
         <tbody v-else-if="list.items.length">
@@ -63,8 +63,9 @@
               <span v-if="column.badge" :class="['reg-badge', `reg-badge--${row[column.key]}`]">{{ statusText(row[column.key]) }}</span>
               <template v-else>{{ cell(column, row) }}</template>
             </td>
-            <td v-if="canEdit" class="reg-actions">
-              <button
+            <td v-if="canEdit || resource === 'appliance-units'" class="reg-actions">
+              <button v-if="resource === 'appliance-units'" type="button" class="reg-btn" :data-testid="`registry-lifecycle-${row.id}`" @click="openUnit(row.id)">Details</button>
+              <button v-if="canEdit"
                 type="button"
                 class="reg-btn"
                 :aria-label="`Edit ${rowName(row)}`"
@@ -159,15 +160,69 @@
       </form>
     </div>
 
-    <div v-if="importOpen" class="reg-overlay" @click.self="importOpen = false" @keydown.esc="importOpen = false">
-      <form class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title" data-testid="registry-import-form" @submit.prevent="submitImport">
+    <div v-if="unitOpen" class="reg-overlay" @click.self="unitOpen = false" @keydown.esc="unitOpen = false">
+      <section v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="unit-lifecycle-title" data-testid="unit-lifecycle">
+        <h2 id="unit-lifecycle-title" class="reg-dialog-title">Appliance lifecycle</h2>
+        <p v-if="unitError" class="reg-problems" role="alert">{{ unitError }}</p>
+        <p v-else-if="!unit" class="reg-help" role="status">Loading appliance history…</p>
+        <template v-else>
+          <p><strong>{{ unit.serial_number }}</strong> · {{ unit.pue_appliance_types?.name }}</p>
+          <dl class="unit-facts">
+            <div><dt>Status</dt><dd>{{ statusText(unit.status) }}</dd></div>
+            <div><dt>Stock location</dt><dd>{{ unit.pue_sites?.name ?? '—' }}</dd></div>
+            <div><dt>Category</dt><dd>{{ unit.pue_appliance_types?.category ?? '—' }}</dd></div>
+            <div><dt>Added to inventory</dt><dd>{{ formatPueDate(unit.created_at) }}</dd></div>
+            <div v-if="unit.notes"><dt>Notes</dt><dd>{{ unit.notes }}</dd></div>
+          </dl>
+          <h3>Inventory history</h3>
+          <ul v-if="unit.pue_appliance_stock_events.length" class="unit-history">
+            <li v-for="event in unit.pue_appliance_stock_events" :key="event.id">
+              <strong>{{ event.from_status ? statusText(event.from_status) + ' → ' + statusText(event.to_status) : 'Added as ' + statusText(event.to_status) }}</strong>
+              <small>{{ formatPueDate(event.created_at) }}<template v-if="event.from_status && event.from_site_id !== event.to_site_id"> · Stock location changed</template></small>
+            </li>
+          </ul>
+          <p v-else class="reg-help">No stock changes recorded since tracking began.</p>
+          <h3>Sale history</h3>
+          <ul v-if="unit.pue_appliance_sales.length" class="unit-history">
+            <li v-for="sale in unit.pue_appliance_sales" :key="sale.id">
+              <RouterLink :to="{ name: 'appliance-sales', query: { sale: sale.id } }" :data-testid="'unit-sale-' + sale.id">{{ sale.sale_type === 'full' ? 'Full payment sale' : 'Instalment sale' }} · {{ statusText(sale.status) }}</RouterLink>
+              <small>{{ formatPueDate(sale.created_at) }} · {{ nairaFromMinor(sale.pue_appliance_payments.reduce((total, payment) => total + Number(payment.amount_minor), 0)) }} received of {{ nairaFromMinor(sale.total_minor) }}</small>
+              <small>{{ sale.customers?.full_name ?? 'Customer unavailable' }}<template v-if="sale.meter_id"> · Meter {{ sale.meter_id }}</template></small>
+              <small v-if="sale.contact_phone || sale.customers?.phone">{{ sale.contact_phone || sale.customers?.phone }}</small>
+              <small v-if="sale.customers?.email">{{ sale.customers.email }}</small>
+              <small v-if="sale.ended_at">Closed {{ formatPueDate(sale.ended_at) }}</small>
+            </li>
+          </ul>
+          <p v-else class="reg-help">No sales recorded.</p>
+          <h3>Service history</h3>
+          <ul v-if="unit.pue_appliance_faults.length" class="unit-history">
+            <li v-for="fault in unit.pue_appliance_faults" :key="fault.id">
+              <strong>{{ fault.summary }}</strong>
+              <small>{{ formatPueDate(fault.created_at) }} · {{ statusText(fault.severity) }} severity · {{ statusText(fault.status) }}</small>
+              <small v-if="fault.resolution">{{ fault.resolution }}</small>
+            </li>
+          </ul>
+          <p v-else class="reg-help">No faults recorded.</p>
+        </template>
+        <div class="reg-dialog-actions"><button type="button" class="reg-btn" data-testid="unit-lifecycle-close" @click="unitOpen = false">Close</button></div>
+      </section>
+    </div>
+
+    <div v-if="importOpen" class="reg-overlay" @click.self="closeImport" @keydown.esc="closeImport">
+      <form v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title" data-testid="registry-import-form" @submit.prevent="submitImport">
         <h2 id="import-title" class="reg-dialog-title">Import {{ config.title.toLowerCase() }}</h2>
-        <p class="reg-help">Upload up to 500 rows. Download the template first; IDs must match existing Beverly records.</p>
-        <button type="button" class="reg-btn" data-testid="registry-import-template" @click="downloadTemplate">Download CSV template</button>
-        <div class="reg-field"><label class="reg-label" for="registry-import-file">CSV file</label><input id="registry-import-file" type="file" accept=".csv,text/csv" class="reg-input" data-testid="registry-import-file" @change="chooseImport" /></div>
-        <p v-if="importRows.length" class="reg-help">{{ importRows.length }} rows ready to import.</p>
+        <div class="import-step">
+          <strong>1. Prepare the CSV</strong>
+          <p class="reg-help">Use the template for up to 500 rows. {{ resource === 'appliance-units' ? 'Use existing appliance type IDs and, where applicable, existing PUE site IDs.' : 'Any IDs entered must match existing Beverly records.' }}</p>
+          <button type="button" class="reg-btn" data-testid="registry-import-template" @click="downloadTemplate">Download CSV template</button>
+        </div>
+        <div class="import-step reg-field">
+          <label class="reg-label" for="registry-import-file">2. Choose the completed CSV</label>
+          <input id="registry-import-file" type="file" accept=".csv,text/csv" class="import-file" :disabled="importSaving" data-testid="registry-import-file" @change="chooseImport" />
+          <p class="reg-help" role="status">{{ importRows.length ? importRows.length + ' rows ready to import.' : 'CSV files up to 2 MB.' }}</p>
+        </div>
         <ul v-if="importProblems.length" class="reg-problems" role="alert"><li v-for="problem in importProblems" :key="problem">{{ problem }}</li></ul>
-        <div class="reg-dialog-actions"><button type="button" class="reg-btn" @click="importOpen = false">Cancel</button><button type="submit" class="reg-btn reg-btn--primary" :disabled="importSaving || !importRows.length" data-testid="registry-import-save">{{ importSaving ? 'Importing…' : 'Import records' }}</button></div>
+        <div class="reg-dialog-actions"><button type="button" class="reg-btn" data-testid="registry-import-cancel" :disabled="importSaving" @click="closeImport">Cancel</button><button type="submit" class="reg-btn reg-btn--primary" :disabled="importSaving || !importRows.length" data-testid="registry-import-save">{{ importSaving ? 'Importing…' : 'Import records' }}</button></div>
       </form>
     </div>
   </section>
@@ -183,7 +238,8 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
-import { nairaFromMinor } from "../services/pue-api.js";
+import { vDialogFocus } from "../services/dialog-focus.js";
+import { formatPueDate, nairaFromMinor, pueApi } from "../services/pue-api.js";
 import { RESOURCES, formToBody, initialForm, validateForm } from "../services/registry-config.js";
 import { importTemplate, parsePueImport } from "../services/pue-import.js";
 
@@ -209,6 +265,35 @@ const toast = ref("");
 const typeFilter = ref("");
 const statusFilter = ref("");
 const importOpen = ref(false);
+const unitOpen = ref(false);
+const unit = ref(null);
+const unitError = ref("");
+let unitRequest = 0;
+
+async function openUnit(id) {
+  const request = ++unitRequest;
+  unit.value = null;
+  unitError.value = "";
+  unitOpen.value = true;
+  try {
+    const result = await pueApi.getApplianceLifecycle(id);
+    if (request !== unitRequest) return;
+    for (const entries of [result.pue_appliance_stock_events, result.pue_appliance_sales, result.pue_appliance_faults]) {
+      entries.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    }
+    unit.value = result;
+  } catch (failure) {
+    if (request === unitRequest) unitError.value = failure.message;
+  }
+}
+
+function closeImport() { if (!importSaving.value) importOpen.value = false; }
+
+function openImport() {
+  importRows.value = [];
+  importProblems.value = [];
+  importOpen.value = true;
+}
 const importRows = ref([]);
 const importProblems = ref([]);
 const importSaving = ref(false);
@@ -344,6 +429,16 @@ onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(toastTimer); });
 </script>
 
 <style scoped>
+.import-step { padding-block: 12px; border-bottom: 1px solid var(--acob-line); }
+.import-step .reg-help { margin-block: 6px; }
+.import-file { width: 100%; color: inherit; min-height: 44px; }
+.import-file::file-selector-button { font: inherit; color: inherit; background: var(--acob-menu-bg); border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); min-height: 44px; margin-inline-end: 8px; padding-inline: 12px; cursor: pointer; }
+.unit-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
+.unit-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.unit-history { list-style: none; padding: 0; }
+.unit-history li { display: grid; gap: 4px; padding-block: 10px; border-bottom: 1px solid var(--acob-line); }
+.unit-history small { font-size: 0.875rem; }
+
 .stock-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
 .stock-filters .reg-search { width: 100%; max-width: none; min-width: 0; }
 .stock-filters .reg-count { grid-column: 1 / -1; }

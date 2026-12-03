@@ -16,7 +16,10 @@ interface Instalment {
 interface Sale {
     id: string;
     status: string;
-    term_months: number;
+    sale_type: "full" | "instalment";
+    ended_at: string | null;
+    term_months: number | null;
+    pue_appliance_payments: { amount_minor: number }[];
     total_minor: number;
     deposit_minor: number;
     meter_id: string;
@@ -47,7 +50,10 @@ const checkoutReference = ref('');
 const filter = ref<'all' | 'unpaid' | 'overdue' | 'paid'>('all');
 const sale = computed(() => sales.value.find((entry) => entry.id === saleId.value));
 const months = computed(() => [...(sale.value?.pue_appliance_instalments ?? [])].sort((a, b) => a.instalment_number - b.instalment_number));
-const total = computed(() => months.value.filter((entry) => selected.value.includes(entry.id)).reduce((sum, entry) => sum + entry.amount_minor - entry.paid_minor, 0));
+const fullBalanceSelected = ref(false);
+const isFull = computed(() => sale.value?.sale_type === "full");
+const fullBalance = computed(() => sale.value ? Math.max(0, Number(sale.value.total_minor) - sale.value.pue_appliance_payments.reduce((sum, row) => sum + Number(row.amount_minor), 0)) : 0);
+const total = computed(() => isFull.value ? (fullBalanceSelected.value ? fullBalance.value : 0) : months.value.filter((entry) => selected.value.includes(entry.id)).reduce((sum, entry) => sum + entry.amount_minor - entry.paid_minor, 0));
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos' }).format(new Date());
 const isOverdue = (month: Instalment) => month.status === 'scheduled' && month.due_on < today;
 const unpaid = computed(() => months.value.filter((month) => month.status === 'scheduled'));
@@ -72,6 +78,7 @@ async function loadRepayments(id: string) {
     if (id) repayments.value = (await api.get<{ payments: Repayment[] }>(`${base}/${id}/repayments`)).payments;
 }
 function changeSale() {
+    fullBalanceSelected.value = false;
     selected.value = [];
     status.value = '';
     checkoutUrl.value = '';
@@ -103,7 +110,7 @@ async function verify(id = saleId.value, reference = checkoutReference.value) {
     }
     status.value = confirmed
         ? 'Payment confirmed.'
-        : failed ? 'Paystack closed this checkout without settling the selected months. You can start a new checkout.'
+        : failed ? 'Paystack closed this checkout without settling the payment. You can start a new checkout.'
         : 'Payment is awaiting confirmation. If you already paid, check again before making another payment.';
     if (!confirmed && !failed && id === saleId.value) {
         const pending = result.results.find((row) => (!reference || row.reference === reference) && (row.status === 'ignored' || row.status === 'blocked'));
@@ -111,6 +118,7 @@ async function verify(id = saleId.value, reference = checkoutReference.value) {
             checkoutUrl.value = pending.authorizationUrl;
             checkoutReference.value = pending.reference;
             selected.value = pending.instalmentIds ?? [];
+            if (isFull.value) fullBalanceSelected.value = true;
             status.value = 'Paystack has not confirmed this payment. You can reopen the existing checkout.';
         } else if (pending) {
             checkoutUrl.value = '';
@@ -143,29 +151,34 @@ onMounted(() => run(async () => {
       <select id="appliance-plan" v-model="saleId" data-testid="appliance-plan" :disabled="busy" @change="changeSale">
         <option v-for="item in sales" :key="item.id" :value="item.id">{{ item.pue_appliances.pue_appliance_types.name }} · {{ item.pue_appliances.serial_number }}</option>
       </select>
-      <p>{{ sale.term_months }} months · {{ sale.status === 'completed' ? 'Paid in full' : 'Active' }} · Meter {{ sale.meter_id }}</p>
+      <p>{{ isFull ? "Full payment" : sale.term_months + " months" }} · {{ ({ completed: 'Paid in full', active: 'Active', cancelled: 'Cancelled', repossessed: 'Repossessed' })[sale.status] ?? sale.status }} · Meter {{ sale.meter_id }}</p>
+      <p v-if="sale.status === 'completed' && sale.ended_at">Completed {{ new Date(sale.ended_at).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos" }) }}</p>
+      <p v-if="sale.status === 'cancelled'">Collections are paused. Contact Beverly to ask about resuming your payments.</p>
+      <p v-if="sale.status === 'repossessed'">Beverly recorded the return of this appliance. Your payment history is available below.</p>
       <dl class="repayment-grid repayment-summary" aria-label="Plan summary">
         <div class="bw-card"><dt>Contract price</dt><dd>{{ naira(sale.total_minor) }}</dd></div>
         <div class="bw-card"><dt>Initial deposit</dt><dd>{{ naira(sale.deposit_minor) }}</dd></div>
-        <div class="bw-card"><dt>Outstanding</dt><dd>{{ naira(remaining(unpaid)) }}</dd></div>
-        <div class="bw-card"><dt>Overdue</dt><dd>{{ naira(remaining(overdue)) }}</dd></div>
-        <div class="bw-card"><dt>Next unpaid month</dt><dd>{{ unpaid[0]?.due_on ?? '—' }}</dd></div>
-        <div class="bw-card"><dt>Plan progress</dt><dd>{{ paidCount }} of {{ months.length }} months paid</dd></div>
+        <div class="bw-card"><dt>Outstanding</dt><dd>{{ naira(isFull ? fullBalance : remaining(unpaid)) }}</dd></div>
+        <div v-if="!isFull" class="bw-card"><dt>Overdue</dt><dd>{{ naira(remaining(overdue)) }}</dd></div>
+        <div v-if="!isFull" class="bw-card"><dt>Next unpaid month</dt><dd>{{ unpaid[0]?.due_on ?? '—' }}</dd></div>
+        <div v-if="!isFull" class="bw-card"><dt>Plan progress</dt><dd>{{ paidCount }} of {{ months.length }} months paid</dd></div>
       </dl>
       <section aria-labelledby="schedule-heading">
-      <h2 id="schedule-heading">Repayment schedule</h2>
+      <h2 id="schedule-heading">{{ isFull ? "Full balance" : "Repayment schedule" }}</h2>
+      <label v-if="isFull && sale.status === 'active'" class="month-card"><span><input v-model="fullBalanceSelected" type="checkbox" :disabled="busy || !!checkoutUrl" data-testid="appliance-full-balance" /> Pay outstanding balance</span><strong>{{ naira(fullBalance) }}</strong></label>
+      <template v-if="!isFull">
       <div class="repayment-actions">
         <label for="repayment-filter">Show</label>
         <select id="repayment-filter" v-model="filter" data-testid="repayment-filter">
           <option value="all">All months</option><option value="unpaid">Unpaid</option><option value="overdue">Overdue</option><option value="paid">Paid</option>
         </select>
-        <button v-if="unpaid.length" type="button" class="bw-btn" data-testid="repayment-select-all" :disabled="busy || !!checkoutUrl" @click="selected = unpaid.map((month) => month.id)">Select all unpaid</button>
+        <button v-if="sale.status === 'active' && unpaid.length" type="button" class="bw-btn" data-testid="repayment-select-all" :disabled="busy || !!checkoutUrl" @click="selected = unpaid.map((month) => month.id)">Select all unpaid</button>
         <button v-if="selected.length" type="button" class="bw-btn" data-testid="repayment-clear" :disabled="busy || !!checkoutUrl" @click="selected = []">Clear selection</button>
       </div>
       <p v-if="!visibleMonths.length">No months match this filter.</p>
       <ul class="repayment-grid">
         <li v-for="month in visibleMonths" :key="month.id">
-          <label v-if="month.status === 'scheduled'" class="month-card" :class="{ selected: selected.includes(month.id) }">
+          <label v-if="month.status === 'scheduled' && sale.status === 'active'" class="month-card" :class="{ selected: selected.includes(month.id) }">
             <span><input v-model="selected" type="checkbox" :value="month.id" :disabled="busy || !!checkoutUrl" :data-testid="`appliance-month-${month.instalment_number}`" /> Month {{ month.instalment_number }}</span>
             <strong>{{ naira(month.amount_minor - month.paid_minor) }}</strong>
             <span>{{ isOverdue(month) ? 'Overdue' : 'Due' }} {{ new Date(`${month.due_on}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos' }) }}</span>
@@ -181,8 +194,9 @@ onMounted(() => run(async () => {
           </details>
         </li>
       </ul>
+      </template>
       <div v-if="sale.status === 'active'" class="bw-card repayment-actions">
-      <p aria-live="polite">{{ selected.length }} selected · <strong>{{ naira(total) }}</strong></p>
+      <p aria-live="polite">{{ isFull ? "Selected total" : selected.length + " selected" }} · <strong>{{ naira(total) }}</strong></p>
       <button v-if="!checkoutUrl" class="bw-btn primary" type="button" data-testid="appliance-checkout" :disabled="busy || total <= 0" @click="checkout">Create Paystack checkout</button>
       <a v-else class="bw-btn primary" :href="checkoutUrl" data-testid="appliance-paystack-open">Open Paystack checkout</a>
       <button class="bw-btn" type="button" data-testid="appliance-verify" :disabled="busy" @click="run(() => verify())">Check payment</button>
