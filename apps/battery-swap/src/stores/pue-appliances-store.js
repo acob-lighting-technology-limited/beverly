@@ -60,7 +60,7 @@ export const usePueAppliancesStore = defineStore("pue-appliances", {
     recordScheduledPayment(id, body, idempotencyKey) {
       return pueApi.recordScheduledAppliancePayment(id, body, idempotencyKey);
     },
-    startPaystack(id, instalmentIds) { return pueApi.startAppliancePaystack(id, instalmentIds); },
+    startPaystack(id, instalmentIds, channel) { return pueApi.startAppliancePaystack(id, instalmentIds, channel); },
     verifyPaystack(id) { return pueApi.verifyAppliancePaystack(id); },
     createReceiptUpload(id, file) { return pueApi.createReceiptUpload(id, file); },
     createRecoveryCase(id, body) { return pueApi.createRecoveryCase(id, body); },

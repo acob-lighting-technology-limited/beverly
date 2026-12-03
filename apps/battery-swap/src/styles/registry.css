@@ -70,6 +70,8 @@ select.reg-input, textarea.reg-input { border-radius: var(--acob-radius-md); }
 .reg-badge--active::before, .reg-badge--resolved::before, .reg-badge--completed::before, .reg-badge--in_stock::before, .reg-badge--in_bay::before, .reg-badge--with_rider::before, .reg-badge--sold::before { background: var(--acob-accent-solid); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acob-accent-solid) 30%, transparent), 0 0 10px var(--acob-accent-solid); }
 .reg-badge--suspended, .reg-badge--faulty, .reg-badge--open, .reg-badge--maintenance, .reg-badge--repossessed, .reg-badge--lost, .reg-badge--closed { color: var(--danger); }
 .reg-badge--suspended::before, .reg-badge--faulty::before, .reg-badge--open::before, .reg-badge--maintenance::before, .reg-badge--repossessed::before, .reg-badge--lost::before, .reg-badge--closed::before { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+.reg-badge--cancelled { color: var(--status-cancelled); background: var(--status-cancelled-bg); border-color: color-mix(in srgb, var(--status-cancelled) 28%, transparent); }
+.reg-badge--cancelled::before { background: var(--status-cancelled); box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-cancelled) 24%, transparent); }
 
 .reg-skeleton { display: block; height: 14px; width: 70%; border-radius: 99px; background: linear-gradient(90deg, var(--acob-chip), color-mix(in srgb, var(--surface-rim) 45%, transparent), var(--acob-chip)); background-size: 220% 100%; animation: reg-shimmer 1.6s ease-in-out infinite; }
 @keyframes reg-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }

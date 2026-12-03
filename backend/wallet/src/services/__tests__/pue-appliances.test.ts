@@ -3,10 +3,21 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../db/supabase.js', () => ({ adminClient: {} }));
 
 import {
-    faultUpdateSchema, mapDbError, paymentSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
+    faultUpdateSchema, mapDbError, paymentSchema, recoveryUpdateSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
 } from '../pue-appliances.js';
 
 const ids = { meterId: 'METER-1', termsVersion: 'pue-sale-v1', applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
+
+describe('recovery case updates', () => {
+    it('requires evidence for a promised payment, scheduled visit, or resolution', () => {
+        expect(recoveryUpdateSchema.safeParse({ status: 'promised' }).success).toBe(false);
+        expect(recoveryUpdateSchema.safeParse({ status: 'scheduled' }).success).toBe(false);
+        expect(recoveryUpdateSchema.safeParse({ status: 'resolved' }).success).toBe(false);
+        expect(recoveryUpdateSchema.safeParse({ status: 'promised', promisedOn: '2027-01-10' }).success).toBe(true);
+        expect(recoveryUpdateSchema.safeParse({ status: 'scheduled', visitOn: '2027-01-11' }).success).toBe(true);
+        expect(recoveryUpdateSchema.safeParse({ status: 'resolved', resolution: 'Payment confirmed' }).success).toBe(true);
+    });
+});
 
 describe('sellSchema', () => {
     it('requires the account meter and the current terms version', () => {

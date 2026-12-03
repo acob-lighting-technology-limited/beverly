@@ -17,13 +17,16 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { logAction } from '../services/audit.js';
+import { adminClient } from '../db/supabase.js';
+import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
+import { listApplianceRecoveryCases } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
 import {
     applianceStockSummary, createApplianceResource, createFault, createReceiptUpload, createRecoveryCase, endApplianceSale, getApplianceSale, getApplianceLifecycle, importApplianceUnits, isApplianceResource, listApplianceResource,
     listApplianceSales, listApplianceNoticeActivity, listFaults, PueApplianceError, recordAppliancePayment, recordScheduledPayment, requestMeterAction, requireIdempotencyKey, resumeApplianceSale, searchCustomers,
-    sellAppliance, updateApplianceResource, updateFault, updateRecoveryCase,
+    sellAppliance, updateApplianceResource, updateFault, updateRecoveryCase, mapDbError,
 } from '../services/pue-appliances.js';
 
 const paging = z.object({
@@ -133,9 +136,11 @@ const route: FastifyPluginAsync = async (fastify) => {
             return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can enable overdue meter-disconnect requests.' });
         }
         try {
-            const sale = await sellAppliance(req.body, actor.userId) as { id: string; total_minor: number; deposit_minor: number };
+            const sale = await sellAppliance(req.body, actor.userId) as { id: string; total_minor: number; deposit_minor: number; contact_phone?: string };
             await audit(req, 'pue.appliance_sale.created', 'pue_appliance_sale', sale.id, { totalMinor: sale.total_minor, depositMinor: sale.deposit_minor });
-            return reply.code(201).send({ ok: true, sale });
+            const phoneSync = sale.contact_phone ? await syncPueCrmPhone(sale.id).catch(() => 'not_synced') : null;
+            if (phoneSync) await audit(req, 'pue.crm_phone.sync', 'pue_appliance_sale', sale.id, { status: phoneSync }).catch((error) => req.log.error(error));
+            return reply.code(201).send({ ok: true, sale: { ...sale, phoneSync } });
         } catch (error) { return fail(reply, error); }
     });
 
@@ -163,19 +168,60 @@ const route: FastifyPluginAsync = async (fastify) => {
         } catch (error) { return fail(reply, error); }
     });
     fastify.post('/appliance-sales/:id/paystack', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
         const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
-            const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24) }).parse(req.body);
-            const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId);
+            const { instalmentIds, channel } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24), channel: z.enum(['ussd', 'bank_transfer']).optional() }).parse(req.body);
+            const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId, undefined, channel);
             await audit(req, 'pue.appliance_paystack.started', 'pue_appliance_sale', id, { reference: checkout.reference, amountMinor: checkout.amountMinor });
             return reply.code(201).send({ ok: true, checkout });
         } catch (error) { return fail(reply, error); }
     });
     fastify.post('/appliance-sales/:id/paystack/verify', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
         if (!operatorOnly(req.actor!.role, reply)) return undefined;
         const { id } = req.params as { id: string };
-        try { return { ok: true, ...(await verifyAppliancePaystack(id)), sale: await getApplianceSale(id) }; } catch (error) { return fail(reply, error); }
+        const { reference } = z.object({ reference: z.string().max(100).optional() }).parse(req.body ?? {});
+        try { return { ok: true, ...(await verifyAppliancePaystack(id, true, reference)), sale: await getApplianceSale(id) }; } catch (error) { return fail(reply, error); }
+    });
+
+    fastify.post('/appliance-sales/:id/crm-phone-sync', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        if (!operatorOnly(req.actor!.role, reply)) return undefined;
+        const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+        const status = await syncPueCrmPhone(id);
+        await audit(req, 'pue.crm_phone.sync', 'pue_appliance_sale', id, { status });
+        return { status };
+    });
+
+    fastify.get('/appliance-finance-exceptions', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        if (req.actor!.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden' });
+        const { offset, limit } = paging.parse(req.query);
+        const { data, error, count } = await adminClient.from('pue_appliance_paystack_attempts')
+            .select('reference,sale_id,status,created_at,amount_minor,review_reason', { count: 'exact' })
+            .or('status.eq.needs_review,and(status.eq.initialized,authorization_url.is.null,assisted_instructions.is.null)')
+            .order('created_at', { ascending: false }).order('reference').range(offset, offset + limit - 1);
+        if (error) return fail(reply, mapDbError(error));
+        return { rows: data, count };
+    });
+
+    fastify.post('/appliance-sales/:id/reconcile-legacy', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const actor = req.actor!;
+        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden' });
+        const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+        const body = z.object({
+            evidence: z.string().trim().min(5).max(500),
+            term: z.union([z.literal(13), z.literal(18), z.literal(24)]),
+            months: z.array(z.object({ due_on: z.iso.date(), amount_minor: z.number().int().positive() })).min(1).max(24),
+        }).parse(req.body);
+        const { error } = await adminClient.rpc('pue_reconcile_legacy_plan', {
+            p_sale: id, p_actor: actor.userId, p_evidence: body.evidence, p_term: body.term, p_months: body.months,
+        });
+        if (error) return fail(reply, mapDbError(error));
+        return { sale: await getApplianceSale(id) };
     });
 
     fastify.post('/appliance-sales/:id/receipt-upload', async (req, reply) => {
@@ -188,6 +234,11 @@ const route: FastifyPluginAsync = async (fastify) => {
         } catch (error) { return fail(reply, error); }
     });
 
+    fastify.get('/appliance-recovery-cases', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try { return { ok: true, ...(await listApplianceRecoveryCases(paging.parse(req.query))) }; }
+        catch (error) { return fail(reply, error); }
+    });
     fastify.post('/appliance-sales/:id/recovery-cases', async (req, reply) => {
         const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };

@@ -1,11 +1,15 @@
 <template>
-  <section class="reg" :aria-label="repayments ? 'Appliance repayments' : 'Appliance sales'" :data-testid="repayments ? 'appliance-repayments-page' : 'appliance-sales-page'">
+  <section class="reg sales-page" :aria-label="repayments ? 'Appliance repayments' : 'Appliance sales'" :data-testid="repayments ? 'appliance-repayments-page' : 'appliance-sales-page'">
     <header class="reg-head">
       <div>
         <h1 class="reg-title">{{ repayments ? 'Appliance repayments' : 'Appliance sales' }}</h1>
         <p class="reg-blurb">{{ repayments ? 'Find a repayment plan, review the schedule and arrears, and collect or verify payments.' : 'Track appliance sales, deposits and outstanding balances.' }}</p>
       </div>
+      <div class="sales-row-actions">
+      <button type="button" class="reg-btn" data-testid="open-recovery-worklist" @click="openRecoveryWorklist">Recovery worklist</button>
+      <button v-if="isSuperAdmin" type="button" class="reg-btn" data-testid="open-finance-exceptions" @click="openFinanceExceptions">Finance exceptions</button>
       <button v-if="canEdit && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-add" @click="openSell">Sell an appliance</button>
+      </div>
     </header>
 
     <div class="reg-tools sales-filters">
@@ -25,55 +29,142 @@
       </select>
       <div class="sales-filter-meta">
         <label class="sales-overdue"><input v-model="overdueOnly" type="checkbox" data-testid="asale-overdue-filter" @change="if (overdueOnly) statusFilter = 'active'; page = 1; reload()" /> Overdue only</label>
-        <span class="reg-count" aria-live="polite">{{ store.sales.total }} {{ store.sales.total === 1 ? 'sale' : 'sales' }}</span>
+        <span class="reg-count" role="status" data-testid="asale-result-count">
+          {{ salesBusy ? (store.sales.items.length ? 'Updating results…' : 'Loading results…') : store.salesError ? 'Results unavailable' : store.sales.total + (repayments ? (store.sales.total === 1 ? ' plan' : ' plans') : (store.sales.total === 1 ? ' sale' : ' sales')) }}
+        </span>
       </div>
     </div>
 
     <p v-if="toast" class="reg-toast" role="status" data-testid="asale-toast">{{ toast }}</p>
     <div v-if="store.salesError" class="reg-alert" role="alert" data-testid="asale-error">
       <span>{{ store.salesError }}</span>
-      <button type="button" class="reg-btn" @click="reload">Try again</button>
+      <button type="button" class="reg-btn" data-testid="asale-retry" @click="reload">Try again</button>
     </div>
 
-    <div class="reg-table-wrap">
-      <table class="reg-table">
-        <thead>
-          <tr>
-            <th scope="col">Customer</th><th scope="col">Appliance</th><th scope="col">Price</th><th scope="col">Paid</th>
-            <th scope="col">Balance</th><th scope="col">Next payment</th><th scope="col">Status</th><th scope="col"><span class="reg-sr">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody v-if="store.salesLoading">
-          <tr v-for="n in 5" :key="n" aria-hidden="true"><td v-for="c in 8" :key="c"><span class="reg-skeleton" /></td></tr>
-        </tbody>
-        <tbody v-else-if="store.sales.items.length">
-          <tr v-for="sale in store.sales.items" :key="sale.id" :data-testid="`asale-row-${sale.id}`">
-            <td data-label="Customer">{{ sale.customers?.full_name ?? '—' }}<br /><small class="reg-help">{{ sale.customers?.phone ?? '' }}{{ sale.meter_id ? ` · meter ${sale.meter_id}` : '' }}</small></td>
-            <td data-label="Appliance">{{ sale.pue_appliances?.pue_appliance_types?.name ?? '—' }}<br /><small class="reg-help">{{ sale.pue_appliances?.serial_number ?? '' }}</small></td>
-            <td data-label="Price">{{ nairaFromMinor(sale.total_minor) }}</td>
-            <td data-label="Paid">{{ nairaFromMinor(sale.paidMinor) }}</td>
-            <td data-label="Balance"><strong>{{ nairaFromMinor(sale.balanceMinor) }}</strong><br v-if="repayments && sale.status === 'active' && overdueBalance(sale)" /><small v-if="repayments && sale.status === 'active' && overdueBalance(sale)" class="app-overdue">{{ nairaFromMinor(overdueBalance(sale)) }} overdue</small></td>
-            <td data-label="Next payment"><span v-if="nextInstalment(sale)" :class="{ 'app-overdue': isOverdue(nextInstalment(sale)) }">{{ formatDue(nextInstalment(sale)) }}</span><span v-else>—</span></td>
-            <td data-label="Status"><span :class="['reg-badge', `reg-badge--${sale.status}`]">{{ sale.status }}</span></td>
-            <td class="reg-actions">
-              <button type="button" class="reg-btn" :data-testid="`asale-view-${sale.id}`" @click="openDetail(sale.id)">Details</button>
-              <button v-if="canEdit && sale.status === 'active'" type="button" class="reg-btn reg-btn--primary" :data-testid="`asale-pay-${sale.id}`" @click="openPay(sale)">Collect payment</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-if="!store.salesLoading && !store.sales.items.length && !store.salesError" class="reg-empty" data-testid="asale-empty">
-        <p class="reg-empty-title">{{ accountSearch || statusFilter || typeFilter || overdueOnly ? 'No matching records' : repayments ? 'No repayment plans found' : 'No appliance sales yet' }}</p>
-        <p class="reg-empty-note">{{ accountSearch || statusFilter || typeFilter || overdueOnly ? 'Try a different search or change the filters.' : repayments ? 'Create an instalment sale from Appliance sales.' : 'Add a catalogue item and unit before recording a sale.' }}</p>
-        <button v-if="canEdit && !statusFilter && !repayments" type="button" class="reg-btn reg-btn--primary" @click="openSell">Sell an appliance</button>
+    <div class="sales-results" :aria-busy="salesBusy">
+      <div class="sales-progress" aria-hidden="true">
+        <span v-if="salesBusy" data-testid="asale-loading-progress" />
+      </div>
+      <div v-if="salesBusy || store.sales.items.length" class="reg-table-wrap sales-table-wrap" :class="{ 'is-refreshing': salesBusy && store.sales.items.length }">
+        <table class="reg-table sales-table" :aria-label="repayments ? 'Repayment plans' : 'Appliance sales'">
+          <thead>
+            <tr>
+              <th v-for="column in saleColumns" :key="column.key" :class="'sale-cell--' + column.key" scope="col">{{ column.label }}</th>
+            </tr>
+          </thead>
+          <tbody v-if="salesBusy && !store.sales.items.length" data-testid="asale-skeleton" aria-hidden="true">
+            <tr v-for="row in 3" :key="row" class="sale-skeleton-row">
+              <td v-for="column in saleColumns" :key="column.key" :class="'sale-cell--' + column.key">
+                <span class="reg-skeleton" />
+                <span v-if="column.key === 'customer' || column.key === 'appliance'" class="reg-skeleton sale-skeleton-secondary" />
+              </td>
+            </tr>
+          </tbody>
+          <tbody v-else>
+            <tr v-for="sale in store.sales.items" :key="sale.id" :data-testid="'asale-row-' + sale.id">
+              <td class="sale-cell--customer">
+                <strong>{{ sale.customers?.full_name ?? 'Customer unavailable' }}</strong>
+                <small v-if="sale.customers?.phone || sale.meter_id" class="sale-secondary">{{ [sale.customers?.phone, sale.meter_id ? 'Meter ' + sale.meter_id : ''].filter(Boolean).join(' · ') }}</small>
+              </td>
+              <td class="sale-cell--appliance">
+                <span>{{ sale.pue_appliances?.pue_appliance_types?.name ?? 'Appliance unavailable' }}</span>
+                <small v-if="sale.pue_appliances?.serial_number" class="sale-secondary">{{ sale.pue_appliances.serial_number }}</small>
+              </td>
+              <td class="sale-cell--price"><span class="sale-mobile-label">Price</span>{{ nairaFromMinor(sale.total_minor) }}</td>
+              <td class="sale-cell--paid"><span class="sale-mobile-label">Paid</span>{{ nairaFromMinor(sale.paidMinor) }}</td>
+              <td class="sale-cell--balance">
+                <span class="sale-mobile-label">Balance</span><strong>{{ nairaFromMinor(sale.balanceMinor) }}</strong>
+                <small v-if="repayments && sale.status === 'active' && overdueBalance(sale)" class="sale-secondary app-overdue">{{ nairaFromMinor(overdueBalance(sale)) }} overdue</small>
+              </td>
+              <td class="sale-cell--due">
+                <span class="sale-mobile-label">Next payment</span>
+                <span v-if="nextInstalment(sale)" :class="{ 'app-overdue': isOverdue(nextInstalment(sale)) }">{{ formatDue(nextInstalment(sale)) }}</span>
+                <span v-else>—</span>
+              </td>
+              <td class="sale-cell--status"><span :class="['reg-badge', 'reg-badge--' + sale.status]">{{ sale.status }}</span></td>
+              <td class="sale-cell--actions">
+                <div class="sales-row-actions">
+                  <button type="button" class="reg-btn" :disabled="store.salesLoading" :data-testid="'asale-view-' + sale.id" @click="openDetail(sale.id)">Details</button>
+                  <button v-if="canEdit && sale.status === 'active'" type="button" class="reg-btn reg-btn--primary" :disabled="store.salesLoading" :data-testid="'asale-pay-' + sale.id" @click="openPay(sale)">Collect payment</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else-if="!store.salesError" class="reg-empty sales-empty" data-testid="asale-empty">
+        <p class="reg-empty-title">{{ hasSaleFilters ? 'No matching records' : repayments ? 'No repayment plans found' : 'No appliance sales yet' }}</p>
+        <p class="reg-empty-note">{{ hasSaleFilters ? 'Try a different search or clear the filters.' : repayments ? 'Create an instalment sale from Appliance sales.' : 'Add a catalogue item and unit before recording a sale.' }}</p>
+        <button v-if="hasSaleFilters" type="button" class="reg-btn" data-testid="asale-clear-filters" @click="clearSaleFilters">Clear filters</button>
+        <button v-else-if="canEdit && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-empty-sell" @click="openSell">Sell an appliance</button>
       </div>
     </div>
 
     <nav v-if="pageCount > 1" class="reg-pager" aria-label="Pages">
-      <button type="button" class="reg-btn" :disabled="page <= 1" @click="goTo(page - 1)">Previous</button>
+      <button type="button" class="reg-btn" data-testid="asale-previous" :disabled="store.salesLoading || page <= 1" @click="goTo(page - 1)">Previous</button>
       <span>Page {{ page }} of {{ pageCount }}</span>
-      <button type="button" class="reg-btn" :disabled="page >= pageCount" @click="goTo(page + 1)">Next</button>
+      <button type="button" class="reg-btn" data-testid="asale-next-page" :disabled="store.salesLoading || page >= pageCount" @click="goTo(page + 1)">Next</button>
     </nav>
+
+    <div v-if="mode === 'finance-exceptions'" class="reg-overlay" @click.self="close" @keydown.esc="close">
+      <section v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-title" data-testid="finance-exceptions">
+        <h2 id="finance-title" class="reg-dialog-title">Finance exceptions</h2>
+        <p v-if="financeMessage" role="status">{{ financeMessage }}</p>
+        <p v-else-if="!financeRows.length" class="reg-help">No payment exceptions on this page.</p>
+        <ul v-else class="recovery-worklist">
+          <li v-for="item in financeRows" :key="item.reference">
+            <strong>{{ nairaFromMinor(item.amount_minor) }}</strong>
+            <p>{{ item.reference }}</p>
+            <p>{{ item.review_reason === 'amount_or_currency_mismatch' ? 'Amount or currency mismatch' : item.review_reason === 'initialization_unconfirmed' || !item.review_reason ? 'Checkout setup unconfirmed' : 'Repayment needs review' }}</p>
+            <button type="button" class="reg-btn" :data-testid="'finance-sale-' + item.reference" @click="openDetail(item.sale_id)">Open sale</button>
+            <button type="button" class="reg-btn" :disabled="saving" :data-testid="'finance-verify-' + item.reference" @click="recheckFinance(item)">Verify with Paystack</button>
+          </li>
+        </ul>
+        <div class="reg-dialog-actions">
+          <button type="button" class="reg-btn" :disabled="saving || financeOffset === 0" data-testid="finance-previous" @click="loadFinance(financeOffset - 20)">Previous</button>
+          <button type="button" class="reg-btn" :disabled="saving || financeOffset + 20 >= financeCount" data-testid="finance-next" @click="loadFinance(financeOffset + 20)">Next</button>
+          <button type="button" class="reg-btn" data-testid="finance-close" @click="close">Close</button>
+        </div>
+      </section>
+    </div>
+    <div v-if="mode === 'recovery-worklist'" class="reg-overlay" @click.self="close" @keydown.esc="close">
+      <section v-dialog-focus tabindex="-1" class="reg-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-worklist-title" data-testid="recovery-worklist">
+        <header class="sale-detail-heading">
+          <h2 id="recovery-worklist-title" class="reg-dialog-title">Recovery worklist</h2>
+          <button type="button" class="reg-btn" data-testid="recovery-worklist-close" @click="close">Close</button>
+        </header>
+        <label class="reg-field">
+          <span class="reg-label">Case status</span>
+          <select v-model="recoveryFilter" class="reg-input" data-testid="recovery-worklist-filter" @change="loadRecoveryWorklist(1)">
+            <option value="">Open cases</option>
+            <option v-for="status in recoveryStatuses" :key="status" :value="status">{{ recoveryLabels[status] }}</option>
+          </select>
+        </label>
+        <p v-if="recoveryListLoading" role="status">Loading recovery cases…</p>
+        <div v-else-if="recoveryListError" role="alert">
+          <p>{{ recoveryListError }}</p>
+          <button type="button" class="reg-btn" data-testid="recovery-worklist-retry" @click="loadRecoveryWorklist(recoveryPage)">Try again</button>
+        </div>
+        <p v-else-if="!recoveryList.length" class="reg-help">No recovery cases match this status.</p>
+        <ul v-else class="swap-receipt">
+          <li v-for="item in recoveryList" :key="item.id">
+            <strong>{{ item.pue_appliance_sales?.customers?.full_name ?? 'Customer unavailable' }}</strong>
+            <p>{{ item.pue_appliance_sales?.pue_appliances?.serial_number ?? '—' }} · {{ recoveryLabels[item.status] }}</p>
+            <p>{{ item.reason }}</p>
+            <p v-if="item.promised_on || item.visit_on" class="reg-help">
+              <span v-if="item.promised_on">Payment promised {{ formatPueDate(item.promised_on) }}. </span>
+              <span v-if="item.visit_on">Visit scheduled {{ formatPueDate(item.visit_on) }}.</span>
+            </p>
+            <button type="button" class="reg-btn" :data-testid="'recovery-open-sale-' + item.id" @click="openDetail(item.sale_id, 'Recovery')">Open sale</button>
+          </li>
+        </ul>
+        <nav v-if="recoveryTotal > recoveryPageSize" class="reg-pager" aria-label="Recovery pages">
+          <button type="button" class="reg-btn" :disabled="recoveryListLoading || recoveryPage <= 1" data-testid="recovery-previous" @click="loadRecoveryWorklist(recoveryPage - 1)">Previous</button>
+          <span>Page {{ recoveryPage }}</span>
+          <button type="button" class="reg-btn" :disabled="recoveryListLoading || recoveryPage * recoveryPageSize >= recoveryTotal" data-testid="recovery-next" @click="loadRecoveryWorklist(recoveryPage + 1)">Next</button>
+        </nav>
+      </section>
+    </div>
 
     <!-- Sell -->
     <div v-if="mode === 'sell'" class="reg-overlay" @click.self="close" @keydown.esc="close">
@@ -239,11 +330,27 @@
           <input id="apay-ref" v-model="pay.reference" class="reg-input" autocomplete="off" placeholder="Transfer or receipt number" data-testid="apay-ref" />
         </div>
         </template>
+        <div v-if="!pay.checkout" class="reg-field">
+          <label class="reg-label" for="apay-channel">Paystack channel</label>
+          <select id="apay-channel" v-model="pay.channel" class="reg-input" data-testid="apay-channel">
+            <option value="">Hosted checkout</option>
+            <option value="ussd">Assisted USSD (GTBank 737)</option>
+            <option value="bank_transfer">Assisted bank transfer</option>
+          </select>
+        </div>
+        <section v-if="pay.checkout?.instructions" class="reg-field" aria-label="Payment instructions" data-testid="apay-assisted-instructions">
+          <strong>{{ nairaFromMinor(pay.checkout.amountMinor) }}</strong>
+          <span>Reference {{ pay.checkout.reference }}</span>
+          <span v-if="pay.checkout.instructions.ussdCode">Dial {{ pay.checkout.instructions.ussdCode }}</span>
+          <span v-if="pay.checkout.instructions.accountNumber">{{ pay.checkout.instructions.bankName }} · {{ pay.checkout.instructions.accountNumber }} · {{ pay.checkout.instructions.accountName }}</span>
+          <span v-if="pay.checkout.instructions.expiresAt">Expires {{ new Date(pay.checkout.instructions.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }) }} (WAT)</span>
+          <p class="reg-help">{{ pay.checkout.instructions.message }} Use Check payment to confirm settlement.</p>
+        </section>
         <ul v-if="problems.length" class="reg-problems" role="alert" data-testid="apay-problems"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
         <div class="reg-dialog-actions repayment-actions">
           <p v-if="pay.scheduled" class="app-payment-total" aria-live="polite">{{ pay.instalmentIds.length }} selected · <strong>{{ nairaFromMinor(selectedPaymentMinor) }}</strong></p>
-          <button v-if="!pay.checkout" type="button" class="reg-btn" :disabled="saving || (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected)" data-testid="apay-paystack" @click="startPaystack">Create Paystack checkout</button>
-          <a v-if="pay.checkout" class="reg-btn reg-btn--primary" :href="pay.checkout.authorizationUrl" target="_blank" rel="noopener noreferrer" data-testid="apay-paystack-open">Open Paystack checkout</a>
+          <button v-if="!pay.checkout" type="button" class="reg-btn" :disabled="saving || (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected)" data-testid="apay-paystack" @click="startPaystack">{{ pay.channel ? 'Generate payment instructions' : 'Create Paystack checkout' }}</button>
+          <a v-if="pay.checkout?.authorizationUrl" class="reg-btn reg-btn--primary" :href="pay.checkout.authorizationUrl" target="_blank" rel="noopener noreferrer" data-testid="apay-paystack-open">Open Paystack checkout</a>
           <button type="button" class="reg-btn" :disabled="saving" data-testid="apay-paystack-verify" @click="verifyPaystack">Check payment</button>
           <button type="button" class="reg-btn" @click="close">Cancel</button>
           <button v-if="pay.manualEnabled === true" type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !!pay.checkout || (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected)" data-testid="apay-save">{{ saving ? 'Saving…' : 'Record payment' }}</button>
@@ -282,12 +389,29 @@
           <h3 class="live-sub">Payments</h3>
           <button v-if="canEdit && detail.status === 'active'" class="reg-btn reg-btn--primary" type="button" data-testid="repayment-collect-from-plan" @click="openPay(detail)">Collect payment</button>
           <p v-if="detail.contact_phone" class="reg-help" data-testid="asale-saved-contact">Appliance contact: <a :href="`tel:${detail.contact_phone}`">{{ detail.contact_phone }}</a></p>
+          <button v-if="canEdit && detail.contact_phone" type="button" class="reg-btn" :disabled="saving" data-testid="asale-sync-phone" @click="syncSalePhone">Sync phone to CRM</button>
           <ul v-if="detail.payments.length" class="swap-receipt" data-testid="asale-payments">
             <li v-for="p in detail.payments" :key="p.id">{{ nairaFromMinor(p.amount_minor) }} by {{ p.method }}{{ p.reference ? ` (${p.reference})` : '' }} · {{ formatPueDate(p.created_at) }} <a v-if="p.receiptUrl" :href="p.receiptUrl" target="_blank" rel="noopener">View receipt</a></li>
           </ul>
           <p v-else class="reg-help">No payments recorded yet.</p>
 
           <template v-if="detail.sale_type === 'instalment'">
+            <details v-if="isSuperAdmin && detail.status === 'active' && !detail.term_months" data-testid="legacy-plan">
+              <summary>Reconcile legacy schedule</summary>
+              <div class="reg-field">
+                <label for="legacy-evidence" class="reg-label">Agreement or approval reference</label>
+                <input id="legacy-evidence" v-model.trim="legacyEvidence" class="reg-input" maxlength="500" data-testid="legacy-evidence" />
+                <label for="legacy-term" class="reg-label">Original plan term</label>
+                <select id="legacy-term" v-model="legacyTerm" class="reg-input" data-testid="legacy-term">
+                  <option :value="null" disabled>Select the documented term</option>
+                  <option v-for="term in [13, 18, 24]" :key="term" :value="term">{{ term }} months</option>
+                </select>
+                <label for="legacy-months" class="reg-label">Remaining schedule</label>
+                <textarea id="legacy-months" v-model="legacyMonths" class="reg-input" rows="5" aria-describedby="legacy-help" data-testid="legacy-months"></textarea>
+                <p id="legacy-help" class="reg-help">Paste one row per month as YYYY-MM-DD, amount in naira. The documented amounts must total {{ nairaFromMinor(detail.balanceMinor) }}. Existing payments stay in the sale history.</p>
+                <button type="button" class="reg-btn" :disabled="saving || !legacyEvidence || !legacyTerm || !legacyMonths.trim()" data-testid="legacy-save" @click="reconcileLegacy">Save schedule</button>
+              </div>
+            </details>
             <h3 class="live-sub">Repayment schedule</h3>
             <p v-if="detail.term_months" class="reg-help">{{ detail.term_months }} months · {{ nairaFromMinor(detail.deposit_minor) }} deposit · {{ sortedInstalments(detail).filter((item) => item.status === 'paid').length }} months paid<span v-if="detail.status === 'active'"> · {{ nairaFromMinor(overdueBalance(detail)) }} overdue</span></p>
             <div class="app-schedule" data-testid="asale-schedule"><div v-for="item in sortedInstalments(detail)" :key="item.id" :class="['app-schedule-row', item.status, { overdue: isOverdue(item) }]"><span>Month {{ item.instalment_number }}</span><span>{{ formatPueDate(item.due_on) }}</span><strong>{{ nairaFromMinor(item.amount_minor) }}</strong><span>{{ item.status === 'paid' ? 'Paid' : isOverdue(item) ? 'Overdue' : 'Upcoming' }}</span></div></div>
@@ -309,9 +433,33 @@
             <input id="resume-reason" v-model.trim="resumeReason" class="reg-input" maxlength="200" data-testid="resume-reason" />
             <button type="button" class="reg-btn reg-btn--primary" :disabled="saving || resumeReason.length < 3" data-testid="resume-sale" @click="submitResume">Resume payments</button>
           </div>
-          <ul v-if="detail.pue_appliance_recovery_cases?.length" class="swap-receipt"><li v-for="item in detail.pue_appliance_recovery_cases" :key="item.id">{{ item.case_type }} · {{ item.status }} — {{ item.reason }}<template v-if="item.resolution"> · {{ item.resolution }}</template></li></ul>
+          <ul v-if="detail.pue_appliance_recovery_cases?.length" class="swap-receipt">
+            <li v-for="item in detail.pue_appliance_recovery_cases" :key="item.id">
+              <strong>{{ recoveryLabels[item.status] }}</strong> · {{ item.case_type }}
+              <p>{{ item.reason }}</p>
+              <p v-if="item.promised_on">Payment promised {{ formatPueDate(item.promised_on) }}</p>
+              <p v-if="item.visit_on">Visit scheduled {{ formatPueDate(item.visit_on) }}</p>
+              <p v-if="item.resolution">{{ item.resolution }}</p>
+              <button v-if="canEdit && !['resolved', 'cancelled'].includes(item.status)" type="button" class="reg-btn" :data-testid="'recovery-edit-' + item.id" @click="editRecovery(item)">Update case</button>
+            </li>
+          </ul>
           <p v-else class="reg-help">No recovery cases recorded.</p>
           <ul v-if="detail.pue_appliance_meter_actions?.length" class="swap-receipt"><li v-for="item in detail.pue_appliance_meter_actions" :key="item.id">{{ item.action }} · {{ item.status }} — {{ item.reason }}</li></ul>
+          <div v-if="recoveryDraft.id" class="swap-cancel">
+            <h3 class="live-sub">Update recovery case</h3>
+            <label class="reg-field"><span class="reg-label">Status</span>
+              <select v-model="recoveryDraft.status" class="reg-input" data-testid="recovery-edit-status">
+                <option v-for="status in recoveryStatuses" :key="status" :value="status">{{ recoveryLabels[status] }}</option>
+              </select>
+            </label>
+            <label class="reg-field"><span class="reg-label">Promised payment date</span><input v-model="recoveryDraft.promisedOn" type="date" class="reg-input" data-testid="recovery-promised-on" /></label>
+            <label class="reg-field"><span class="reg-label">Visit date</span><input v-model="recoveryDraft.visitOn" type="date" class="reg-input" data-testid="recovery-visit-on" /></label>
+            <label class="reg-field"><span class="reg-label">Outcome notes</span><textarea v-model.trim="recoveryDraft.resolution" class="reg-input" maxlength="500" data-testid="recovery-resolution" /></label>
+            <div class="reg-dialog-actions">
+              <button type="button" class="reg-btn" :disabled="saving" data-testid="recovery-edit-cancel" @click="recoveryDraft.id = ''">Cancel</button>
+              <button type="button" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="recovery-edit-save" @click="saveRecovery">Save case</button>
+            </div>
+          </div>
           <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
             <h3 class="live-sub">Overdue and recovery</h3>
             <select v-model="recovery.caseType" class="reg-input" data-testid="recovery-type"><option value="overdue">Overdue follow-up</option><option value="cancellation">Cancellation review</option><option value="repossession">Repossession case</option></select>
@@ -381,7 +529,7 @@ const customerQuery = ref("");
 const detail = ref(null);
 const detailError = ref("");
 const sell = reactive({ termsAccepted: false, customer: null, meterId: "", contactPhone: "", applianceId: "", saleType: "instalment", total: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
-const pay = reactive({ id: "", balanceMinor: 0, instalments: [], instalmentIds: [], method: "cash", reference: "", receipt: null, note: "", key: "", checkout: null });
+const pay = reactive({ id: "", balanceMinor: 0, instalments: [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: "", checkout: null });
 const end = reactive({ id: "", outcome: "repossessed", reason: "" });
 const recovery = reactive({ caseType: "overdue", reason: "" });
 const meterAction = reactive({ action: "disconnect", reason: "" });
@@ -495,7 +643,8 @@ async function submitSell() {
       overdueAction: sell.overdueAction, graceDays: sell.graceDays
     });
     mode.value = null;
-    flash(sale.status === "completed" ? "Appliance paid in full. Sale completed." : "Sale recorded.");
+    flash(sale.phoneSync === "not_synced" ? "Sale recorded. CRM phone sync needs review in Sale details."
+      : sale.status === "completed" ? "Appliance paid in full. Sale completed." : "Sale recorded.");
     await openDetail(sale.id);
     await Promise.all([reload(), registry.loadOptions("appliance-units")]);
   } catch (failure) {
@@ -508,7 +657,7 @@ async function openPay(sale) {
   let full;
   try { full = await store.getSale(sale.id); }
   catch (failure) { flash(failure.message); return; }
-  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "cash", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null });
+  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null });
   problems.value = [];
   mode.value = "pay";
   Object.assign(pay, { scheduled: Boolean(full.term_months), balanceSelected: false, manualEnabled: null });
@@ -545,7 +694,7 @@ async function startPaystack() {
     problems.value = [pay.scheduled ? "Select at least one repayment month." : "Select the outstanding balance."]; return;
   }
   saving.value = true;
-  try { pay.checkout = await store.startPaystack(pay.id, pay.instalmentIds); }
+  try { pay.checkout = await store.startPaystack(pay.id, pay.instalmentIds, pay.channel || undefined); }
   catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
 }
 async function verifyPaystack() {
@@ -568,7 +717,11 @@ async function verifyPaystack() {
       problems.value = ["Paystack closed this checkout without settling the payment. You can start another checkout."];
     } else {
       const pending = outcome.results?.find((item) => item.status === "ignored" || item.status === "blocked");
-      if (pending?.authorizationUrl && /^https:\/\/checkout\.paystack\.com\//.test(pending.authorizationUrl)) {
+      if (pending?.instructions) {
+        pay.checkout = pending;
+        pay.instalmentIds = pending.instalmentIds;
+        problems.value = ["Paystack is still waiting for confirmation."];
+      } else if (pending?.authorizationUrl && /^https:\/\/checkout\.paystack\.com\//.test(pending.authorizationUrl)) {
         pay.checkout = pending;
         pay.instalmentIds = pending.instalmentIds;
         problems.value = ["Paystack has not confirmed this payment. You can reopen the existing checkout."];
@@ -583,6 +736,72 @@ async function verifyPaystack() {
 }
 
 const detailSection = ref("Overview");
+const legacyEvidence = ref("");
+const legacyMonths = ref("");
+const legacyTerm = ref(null);
+const financeRows = ref([]);
+const financeMessage = ref("");
+const financeOffset = ref(0);
+const financeCount = ref(0);
+
+async function openFinanceExceptions() {
+  mode.value = "finance-exceptions";
+  await loadFinance(0);
+}
+
+async function loadFinance(offset) {
+  financeMessage.value = "Loading payment exceptions…";
+  try {
+    const result = await pueApi.listFinanceExceptions({ limit: 20, offset });
+    financeRows.value = result.rows;
+    financeOffset.value = offset;
+    financeCount.value = result.count;
+    financeMessage.value = "";
+  } catch (failure) { financeMessage.value = failure.message; }
+}
+
+async function recheckFinance(item) {
+  saving.value = true;
+  try {
+    const { results } = await pueApi.verifyAppliancePaystack(item.sale_id, item.reference);
+    const outcome = results.find((row) => row.reference === item.reference);
+    await loadFinance(financeOffset.value);
+    flash(outcome?.status === "fulfilled" || outcome?.status === "already_fulfilled" ? "Payment confirmed."
+      : outcome?.status === "failed" ? "Paystack closed the checkout without a payment." : "Payment still needs review.");
+  } catch (failure) { financeMessage.value = failure.message; }
+  finally { saving.value = false; }
+}
+
+async function syncSalePhone() {
+  saving.value = true;
+  try {
+    const result = await pueApi.syncApplianceCrmPhone(detail.value.id);
+    flash(result.status === "synced" ? "CRM phone confirmed." : "CRM phone could not be confirmed. Check the account mapping and existing phone in Management → Accounts.");
+  } catch (failure) { flash(failure.message); }
+  finally { saving.value = false; }
+}
+
+async function reconcileLegacy() {
+  const months = legacyMonths.value.trim().split(/\r?\n/).map((line) => {
+    const [due_on, amount, extra] = line.split(",").map((part) => part.trim());
+    return { due_on, amount_minor: extra === undefined && /^\d+(\.\d{1,2})?$/.test(amount ?? "") ? minorFromNaira(amount) : null };
+  });
+  if (months.some((month) => !month.amount_minor || !/^\d{4}-\d{2}-\d{2}$/.test(month.due_on))) {
+    problems.value = ["Enter each remaining month as YYYY-MM-DD, amount in naira."];
+    return;
+  }
+  saving.value = true;
+  problems.value = [];
+  try {
+    detail.value = await pueApi.reconcileLegacyPlan(detail.value.id, { evidence: legacyEvidence.value, term: legacyTerm.value, months });
+    legacyEvidence.value = "";
+    legacyMonths.value = "";
+    legacyTerm.value = null;
+    flash("Legacy repayment schedule saved.");
+    await reload();
+  } catch (failure) { problems.value = [failure.message]; }
+  finally { saving.value = false; }
+}
 const resumeReason = ref("");
 const saleEventLabels = { created: "Sale recorded", payment: "Payment received", completed: "Paid in full", cancelled: "Sale cancelled", repossessed: "Repossessed", resumed: "Payments resumed" };
 const saleEvents = computed(() => [...(detail.value?.pue_appliance_sale_events ?? [])].sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
@@ -599,8 +818,12 @@ async function submitResume() {
   } catch (failure) { problems.value = [failure.message]; }
   finally { saving.value = false; }
 }
-async function openDetail(id) {
-  detailSection.value = "Overview";
+async function openDetail(id, section = "Overview") {
+  legacyEvidence.value = "";
+  legacyMonths.value = "";
+  legacyTerm.value = null;
+  detailSection.value = section;
+  recoveryDraft.id = "";
   resumeReason.value = "";
   detail.value = null;
   detailError.value = "";
@@ -623,6 +846,62 @@ async function submitEnd() {
 }
 
 async function refreshDetail() { detail.value = await store.getSale(detail.value.id); }
+const recoveryLabels = { open: "Open", contacted: "Contacted", promised: "Payment promised", scheduled: "Visit scheduled", resolved: "Resolved", cancelled: "Cancelled" };
+const recoveryStatuses = Object.keys(recoveryLabels);
+const recoveryDraft = reactive({ id: "", status: "open", promisedOn: "", visitOn: "", resolution: "" });
+const recoveryFilter = ref("");
+const recoveryPage = ref(1);
+const recoveryPageSize = 20;
+const recoveryTotal = ref(0);
+const recoveryList = ref([]);
+const recoveryListLoading = ref(false);
+const recoveryListError = ref("");
+let recoveryListRequest = 0;
+
+function openRecoveryWorklist() {
+  mode.value = "recovery-worklist";
+  void loadRecoveryWorklist(1);
+}
+
+async function loadRecoveryWorklist(pageNumber) {
+  const request = ++recoveryListRequest;
+  recoveryPage.value = pageNumber;
+  recoveryListLoading.value = true;
+  recoveryListError.value = "";
+  try {
+    const result = await pueApi.listRecoveryCases({ limit: recoveryPageSize, offset: (pageNumber - 1) * recoveryPageSize, status: recoveryFilter.value });
+    if (request !== recoveryListRequest) return;
+    recoveryList.value = result.items;
+    recoveryTotal.value = result.total;
+  } catch (failure) {
+    if (request === recoveryListRequest) recoveryListError.value = failure.message;
+  } finally {
+    if (request === recoveryListRequest) recoveryListLoading.value = false;
+  }
+}
+
+function editRecovery(item) {
+  problems.value = [];
+  Object.assign(recoveryDraft, { id: item.id, status: item.status, promisedOn: item.promised_on ?? "", visitOn: item.visit_on ?? "", resolution: item.resolution ?? "" });
+}
+
+async function saveRecovery() {
+  if (saving.value || !recoveryDraft.id) return;
+  const { id, status, promisedOn, visitOn, resolution } = recoveryDraft;
+  problems.value = [];
+  saving.value = true;
+  try {
+    await store.updateRecoveryCase(id, { status, promisedOn: promisedOn || null, visitOn: visitOn || null, resolution: resolution || null });
+    recoveryDraft.id = "";
+    await refreshDetail();
+    flash("Recovery case updated.");
+  } catch (failure) {
+    problems.value = [failure.message];
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function openRecovery() {
   problems.value = [];
   if (recovery.reason.trim().length < 3) { problems.value = ["Add a recovery reason or customer contact note."]; return; }
@@ -639,6 +918,24 @@ async function submitMeterAction() {
 }
 
 watch(() => [sell.saleType, sell.termMonths, sell.firstDueOn, sell.overdueAction, sell.graceDays], () => { sell.termsAccepted = false; });
+
+const salesBusy = computed(() => store.salesLoading || store.salesRequest === 0);
+const saleColumns = [
+  { key: "customer", label: "Customer" }, { key: "appliance", label: "Appliance" },
+  { key: "price", label: "Price" }, { key: "paid", label: "Paid" }, { key: "balance", label: "Balance" },
+  { key: "due", label: "Next payment" }, { key: "status", label: "Status" }, { key: "actions", label: "Actions" },
+];
+const hasSaleFilters = computed(() => Boolean(accountSearch.value.trim() || statusFilter.value || typeFilter.value || overdueOnly.value));
+
+function clearSaleFilters() {
+  const hadSearch = Boolean(accountSearch.value);
+  accountSearch.value = "";
+  statusFilter.value = "";
+  typeFilter.value = "";
+  overdueOnly.value = false;
+  page.value = 1;
+  if (!hadSearch) void reload();
+}
 
 watch(accountSearch, () => {
   clearTimeout(accountSearchTimer);
@@ -687,15 +984,60 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); cle
 .sales-filter-meta .reg-count { margin-inline-start: auto; }
 .app-sale-terms { margin: 16px 0; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); padding: 8px 12px; }
 .sales-filter-meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.sales-page .reg-head { align-items: center; gap: 10px; margin-bottom: 14px; }
+.sales-page .reg-blurb { margin-top: 5px; }
+.sales-page .sales-filters { gap: 8px; margin-bottom: 12px; }
+.sales-filter-meta { min-height: 44px; }
+.sales-empty { border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); }
+.sales-progress { height: 3px; margin-bottom: 5px; overflow: hidden; border-radius: 999px; }
+.sales-progress:has(span) { background: var(--acob-line); }
+.sales-progress span { display: block; height: 100%; width: 30%; border-radius: inherit; background: var(--acob-accent-solid); animation: sales-progress-sweep 1.35s ease-in-out infinite; }
+@keyframes sales-progress-sweep { from { transform: translateX(-100%); } to { transform: translateX(335%); } }
+.sales-table-wrap { max-height: 65vh; }
+.sales-table-wrap.is-refreshing .sales-row-actions { opacity: .7; }
+.sales-table th { position: sticky; top: 0; z-index: 1; background: var(--acob-menu-bg); }
+.sales-table :is(th, td) { padding: 10px 12px; vertical-align: middle; }
+.sales-table .sale-cell--customer, .sales-table .sale-cell--appliance { white-space: normal; overflow-wrap: anywhere; min-width: 112px; }
+.sale-secondary { display: block; color: var(--acob-muted); margin-top: 3px; font-size: 12px; }
+.sale-secondary.app-overdue { color: var(--acob-danger); }
+.sale-cell--price, .sale-cell--paid, .sale-cell--balance { text-align: end; font-variant-numeric: tabular-nums; }
+.sales-row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.sales-row-actions .reg-btn { min-height: 44px; padding-inline: 10px; }
+.sale-mobile-label { display: none; }
+.sale-skeleton-row .reg-skeleton { display: block; width: 76%; max-width: 94px; }
+.sale-skeleton-row .sale-skeleton-secondary { width: 55%; height: 9px; margin-top: 6px; }
+.sale-skeleton-row .sale-cell--customer .reg-skeleton:first-child,
+.sale-skeleton-row .sale-cell--appliance .reg-skeleton:first-child { width: 88%; max-width: 176px; }
+.sale-skeleton-row .sale-cell--status .reg-skeleton { width: 66px; max-width: 100%; height: 22px; }
+.sale-skeleton-row .sale-cell--actions .reg-skeleton { width: 72px; height: 30px; margin-inline-start: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .sales-progress span { width: 100%; animation: none; }
+}
+@media (max-width: 930px) {
+  .sales-table-wrap { overflow: visible; max-height: none; background: transparent; border: 0; box-shadow: none; }
+  .sales-table { display: block; width: 100%; }
+  .sales-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sales-table tbody { display: grid; gap: 10px; }
+  .sales-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "customer customer status" "appliance appliance appliance" "price paid balance" "due actions actions"; gap: 0 8px; padding: 11px 12px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); background: var(--acob-menu-bg); }
+  .sales-table tr:hover td { background: transparent; }
+  .sales-table td { display: block; padding: 5px 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+  .sales-table .sale-cell--customer, .sales-table .sale-cell--appliance { min-width: 0; }
+  .sale-cell--customer { grid-area: customer; }
+  .sale-cell--status { grid-area: status; justify-self: end; }
+  .sale-cell--appliance { grid-area: appliance; }
+  .sale-cell--price { grid-area: price; }
+  .sale-cell--paid { grid-area: paid; }
+  .sale-cell--balance { grid-area: balance; }
+  .sale-cell--due { grid-area: due; align-self: center; }
+  .sale-cell--actions { grid-area: actions; align-self: center; }
+  .sales-table .sale-cell--price, .sales-table .sale-cell--paid, .sales-table .sale-cell--balance { border-block: 1px solid var(--acob-line); padding-block: 8px; }
+  .sale-skeleton-row :is(.sale-cell--price, .sale-cell--paid, .sale-cell--balance)::before { content: ""; display: block; width: 38%; height: 8px; margin: 2px 0 6px; border-radius: 999px; background: var(--acob-chip); }
+  .sale-skeleton-row .sale-cell--due .reg-skeleton { height: 10px; }
+  .sales-table .sale-skeleton-row .sale-cell--actions .reg-skeleton { height: 38px; }
+  .sale-mobile-label { display: block; font-size: 12px; color: var(--acob-muted); margin-bottom: 2px; }
+  .sales-row-actions { flex-wrap: wrap; }
+}
 @media (max-width: 720px) {
-  .reg-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .reg-table tbody, .reg-table tbody tr { display: block; }
-  .reg-table tbody tr { padding: 8px 12px; border-bottom: 1px solid var(--acob-line); }
-  .reg-table td[data-label] { display: grid; grid-template-columns: minmax(86px, 1fr) minmax(0, 2fr); column-gap: 12px; padding: 8px 0; white-space: normal; overflow-wrap: anywhere; }
-  .reg-table td[data-label]::before { content: attr(data-label); grid-row: 1 / span 4; color: var(--acob-muted); }
-  .reg-table td[data-label] > * { grid-column: 2; }
-  .reg-table td[data-label] > br { display: none; }
-  .reg-table td.reg-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; padding: 10px 0 4px; }
   .sale-detail-overlay { justify-items: end; padding: 0; }
   .sale-detail-overlay .sale-detail-dialog { width: min(100%, 460px); height: 100dvh; max-height: 100dvh; border-radius: var(--acob-radius-lg) 0 0 var(--acob-radius-lg); }
 

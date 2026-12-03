@@ -65,6 +65,48 @@ export interface InitResult {
     reference: string;
 }
 
+export type AssistedPaystackChannel = 'ussd' | 'bank_transfer';
+
+export async function createAssistedPaystackCharge(options: InitOptions, channel: AssistedPaystackChannel) {
+    if (!Number.isSafeInteger(options.amountMinor) || options.amountMinor <= 0) {
+        throw new Error('paystack: amount must be a positive integer in kobo');
+    }
+    const charge = await call<{
+        reference: string;
+        status: string;
+        display_text?: string;
+        ussd_code?: string;
+        account_name?: string;
+        account_number?: string;
+        account_expires_at?: string;
+        bank?: { name?: string };
+    }>('/charge', {
+        method: 'POST',
+        body: JSON.stringify({
+            email: options.email,
+            amount: options.amountMinor,
+            reference: options.reference,
+            metadata: options.metadata,
+            ...(channel === 'ussd' ? { ussd: { type: '737' } } : { bank_transfer: {} }),
+        }),
+    });
+    if (charge.reference !== options.reference) throw new Error('Paystack returned a different reference');
+    const validInstructions = channel === 'ussd'
+        ? charge.status === 'pay_offline' && /^\*[\d*]+#$/.test(charge.ussd_code ?? '')
+        : charge.status === 'pending_bank_transfer' && /^\d{10}$/.test(charge.account_number ?? '')
+            && charge.bank?.name && charge.account_name && Number.isFinite(Date.parse(charge.account_expires_at ?? ''));
+    if (!validInstructions) throw new Error('Paystack did not return usable assisted payment instructions');
+    return {
+        status: charge.status,
+        message: charge.display_text,
+        ussdCode: charge.ussd_code,
+        accountName: charge.account_name,
+        accountNumber: charge.account_number,
+        expiresAt: charge.account_expires_at,
+        bankName: charge.bank?.name,
+    };
+}
+
 export async function initializeTransaction(opts: InitOptions): Promise<InitResult> {
     if (!Number.isSafeInteger(opts.amountMinor) || opts.amountMinor <= 0) {
         throw new Error('paystack: amount must be a positive integer in kobo');
