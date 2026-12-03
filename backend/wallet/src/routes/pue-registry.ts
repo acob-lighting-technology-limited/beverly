@@ -40,6 +40,13 @@ const route: FastifyPluginAsync = async (fastify) => {
         return false;
     };
 
+    fastify.get('/portal-access', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const access = req.actor?.portalAccess ?? [];
+        if (!access.includes('pue')) return reply.code(403).send({ error: 'portal_access_denied' });
+        return { ok: true, portal_access: access };
+    });
+
     fastify.get('/registry/:resource', async (req, reply) => {
         const { resource } = req.params as { resource: string };
         if (!isRegistryResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown registry.' });

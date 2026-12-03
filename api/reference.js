@@ -6739,6 +6739,7 @@ async function handler(request, response) {
     }
 
     if (lowerPathForSession === "/api/auth/me" && String(request.method || "GET").toUpperCase() === "GET") {
+      setResponseHeader(response, "Cache-Control", "no-store");
       // Return server-validated identity from the HttpOnly bev_token cookie.
       const cookieToken = cookieValue(request, "bev_token");
       if (!cookieToken) {
@@ -6764,7 +6765,8 @@ async function handler(request, response) {
           userId: actor.userId,
           userName: actor.userName,
           roleId: actor.roleId,
-          remark: actor.remark || ""
+          remark: actor.remark || "",
+          portal_access: actor.portalAccess ?? []
         }
       });
       return;

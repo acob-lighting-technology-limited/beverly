@@ -29,6 +29,7 @@
         <button type="button" class="acct-item" role="menuitem" data-testid="menu-shortcuts" @click="show('shortcuts')">
           <svg class="acct-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="3" /><line x1="6" y1="10" x2="6.01" y2="10" /><line x1="10" y1="10" x2="10.01" y2="10" /><line x1="14" y1="10" x2="14.01" y2="10" /><line x1="18" y1="10" x2="18.01" y2="10" /><line x1="7" y1="14" x2="17" y2="14" /></svg>Shortcuts
         </button>
+        <StaffPortalSwitcher v-if="open" current="pue" :load-access="pueApi.getStaffPortalAccess" />
         <button type="button" class="acct-item acct-item--danger" role="menuitem" data-testid="menu-signout" @click="signOut">
           <svg class="acct-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></svg>Sign out
         </button>
@@ -113,6 +114,7 @@ import { useRouter } from "vue-router";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { usePueAnalyticsStore } from "../stores/pue-analytics-store.js";
 import InsightsLayoutPicker from "../charts/InsightsLayoutPicker.vue";
+import StaffPortalSwitcher from "../../../../src/components/StaffPortalSwitcher.vue";
 import { PALETTES, palette, setPalette, setTheme, theme } from "../lib/theme.js";
 import { tokenExpiryMs } from "../lib/session.js";
 import { pueApi } from "../services/pue-api.js";

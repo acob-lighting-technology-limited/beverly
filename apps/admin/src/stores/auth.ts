@@ -6,6 +6,7 @@ export interface StaffProfile {
     email: string | null;
     full_name: string | null;
     role: string;
+    portal_access?: string[];
     /** Station scope for this staff member. Empty for super-admin (estate-wide). */
     station_id?: string | null;
     station_ids?: string[];

@@ -245,6 +245,7 @@
                       </BaseButton>
                     </div>
                   </div>
+                  <StaffPortalSwitcher v-if="userDropdownOpen" current="crm" :load-access="loadStaffPortalAccess" />
                   <div class="bw-user-menu-separator"></div>
                   <BaseButton variant="quiet" class="bw-user-menu-item" role="menuitem" @click="openSearchFromMenu">
                     <svg class="bw-user-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
@@ -402,6 +403,7 @@ import { translate } from "@beverly/tokens/i18n.js";
 import { useOemStore } from "./stores/oem-store";
 import { warmAllOems } from "./services/oem-prefetch.mjs";
 import { clearSessionCookies, currentUserInfo, getApi, getCookie, isSessionExpired, readSessionState, refreshLiveWriteStatus, refreshSession, runOneTimeStorageCleanup, setCookie, setRuntimeLiveWritesAllowed, touchSession } from "./services/api";
+import StaffPortalSwitcher from "./components/StaffPortalSwitcher.vue";
 import { loadProfileState } from "./services/profile-store.mjs";
 import { findRoute, normalizeHash, routeGroups, visibleRoutes } from "./data/route-manifest";
 import { groupIcons, routeIconOverrides, routeIconPaths, sidebarSectionLabels, sidebarMinWidth, sidebarMaxWidth, savedSidebarWidth, savedSidebarCollapsed, normalizeThemeChoice, resolveOemCapabilities } from "./data/shell-chrome.mjs";
@@ -411,7 +413,7 @@ import { playLoginVoice } from "./utils/voice.js";
 
 export default {
   name: "App",
-  components: { AcobotWidget, AbnormalAlarmPage, ArchiveReportsPage, AutomationCommandPage, BaseButton, BaseIconButton, BaseInput, BeverlyLoader, BsvCrmPage, BsvDiagnosticsPage, BsvFleetPage, BsvMapPage, BsvStationsPage, ConsumptionStatisticsPage, DashboardPage, DailyDataMeterPage, DemandCurvesPage, DisputesPage, EnergyAuditPage, GatewayHealthPage, LanguageSwitcher, LoginPage, MeterKeyChangePage, OemHubPage, OnboardingStudioPage, PowerQualityPage, ProfilePage, PwaUpdateToast, ReconciliationPage, RefundsPage, RemoteRelayPage, ReportsPage, SettingsPage, SettlementPage, StationAlertsBell, StationConsumptionPage, TablePage, ToastNotification, VendingMonitorPage, WalletFundingPage },
+  components: { StaffPortalSwitcher, AcobotWidget, AbnormalAlarmPage, ArchiveReportsPage, AutomationCommandPage, BaseButton, BaseIconButton, BaseInput, BeverlyLoader, BsvCrmPage, BsvDiagnosticsPage, BsvFleetPage, BsvMapPage, BsvStationsPage, ConsumptionStatisticsPage, DashboardPage, DailyDataMeterPage, DemandCurvesPage, DisputesPage, EnergyAuditPage, GatewayHealthPage, LanguageSwitcher, LoginPage, MeterKeyChangePage, OemHubPage, OnboardingStudioPage, PowerQualityPage, ProfilePage, PwaUpdateToast, ReconciliationPage, RefundsPage, RemoteRelayPage, ReportsPage, SettingsPage, SettlementPage, StationAlertsBell, StationConsumptionPage, TablePage, ToastNotification, VendingMonitorPage, WalletFundingPage },
   data() {
     return {
       hash: window.location.hash || "#/login?redirect=%2Fdashboard",
@@ -1036,6 +1038,9 @@ export default {
       window.location.hash = "#/login";
       this.closeUserMenu();
       this.syncHash();
+    },
+    async loadStaffPortalAccess() {
+      return (await getApi("/api/auth/me", {}, { silent: true, skipAuthRedirect: true })).data?.portal_access;
     },
     openUserMenu() {
       this.userDropdownOpen = !this.userDropdownOpen;

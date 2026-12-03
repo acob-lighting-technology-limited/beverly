@@ -12,7 +12,6 @@ const tokens = fs.readFileSync(path.join(root, "packages/tokens/wallet.css"), "u
 for (const [label, key] of [
   ["Profile", "common.profile"],
   ["Settings", "common.settings"],
-  ["Back to CRM", "common.backToCrm"],
   ["Sign Out", "common.signOut"]
 ]) {
   assert(
@@ -27,8 +26,23 @@ assert.doesNotMatch(shell, /function openSecurity\(/, "removed Security menu act
 assert.match(shell, /auth\.logout\(\)/, "admin account menu should sign out through the staff auth store");
 assert.match(router, /path: '\/profile'[\s\S]*path: '\/settings'/, "profile and settings routes should exist");
 assert.match(tokens, /\.bw-user-dropdown/, "wallet tokens should style the dropdown");
+assert.match(shell, /StaffPortalSwitcher[^>]+current="staff_wallet"/, "admin avatar should use the grant-based portal switcher");
+assert.match(shell, /loadStaffPortalAccess[\s\S]*\/api\/v1\/admin\/me/, "avatar choices should come from the server");
 
-console.log(JSON.stringify({
-  status: "admin account menu contract passed",
-  checks: 8
-}, null, 2));
+async function verifyPortalDestinations() {
+  const { staffPortalDestinations } = await import("../src/services/staff-portal-destinations.mjs");
+  assert.deepEqual(staffPortalDestinations("crm", null), [], "missing grants must hide the switcher");
+  assert.deepEqual(staffPortalDestinations("pue", ["pue"]), [], "a sole current-portal grant must hide the switcher");
+  assert.deepEqual(staffPortalDestinations("call", ["call", "pue", "pue", "unknown"]).map(({ key }) => key), ["pue"]);
+  assert.equal(staffPortalDestinations("crm", ["call"], { VITE_BEVERLY_CALL_URL: "javascript:alert(1)" })[0].href, "https://beverly-call.vercel.app/");
+  assert.equal(staffPortalDestinations("crm", ["pue"], { VITE_BATTERY_SWAP_URL: "/\\untrusted.example/" })[0].href, "/pue/");
+  assert.equal(staffPortalDestinations("crm", ["pue"], { VITE_BATTERY_SWAP_URL: "https://[" })[0].href, "/pue/");
+  assert.equal(staffPortalDestinations("crm", ["pue"], { VITE_BATTERY_SWAP_URL: "/custom-pue/" })[0].href, "/custom-pue/");
+  assert.equal(staffPortalDestinations("crm", ["pue"], { VITE_BATTERY_SWAP_URL: "https://portal.example/pue/" })[0].href, "https://portal.example/pue/");
+  console.log("Admin avatar and staff portal switcher contracts passed.");
+}
+
+verifyPortalDestinations().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

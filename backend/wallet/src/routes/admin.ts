@@ -954,7 +954,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         return undefined;
     });
 
-    fastify.get('/me', async (req) => {
+    fastify.get('/me', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
         const permissions = Array.from(await permissionsForRole(req.actor!.role));
         let staffData: any = null;
         try {

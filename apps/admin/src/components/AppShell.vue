@@ -9,6 +9,7 @@ import { adminPushNotifications } from '../lib/push-notifications';
 import { PORTAL_URLS } from '../lib/portals';
 import AcobotWidget from './acobot/AcobotWidget.vue';
 import { api } from '../lib/api';
+import StaffPortalSwitcher from '../../../../src/components/StaffPortalSwitcher.vue';
 
 defineProps<{ title?: string }>();
 const { t } = useI18n();
@@ -210,9 +211,10 @@ const initials = computed(() => {
 });
 const profilePictureUrl = computed(() => auth.user?.profile_picture_url?.trim() || '');
 const isSuperAdmin = computed(() => auth.user?.role === 'super-admin' || auth.user?.role === 'super_admin');
-const isCrmEligible = computed(() =>
-    ['super-admin', 'super_admin', 'operations-manager', 'operations_manager', 'operations-officer', 'operations_officer'].includes(String(auth.user?.role ?? '').toLowerCase())
-);
+const isCrmEligible = computed(() => !auth.permissionsStale && auth.user?.portal_access?.includes('crm'));
+async function loadStaffPortalAccess() {
+    return (await api.get<{ user: { portal_access?: string[] } }>('/api/v1/admin/me')).user?.portal_access;
+}
 const displayName = computed(() => auth.user?.full_name || auth.user?.email || 'Administrator');
 const currentUserFirstName = computed(() => {
     const raw = auth.user?.full_name || auth.user?.email || 'Beverly';
@@ -502,14 +504,7 @@ onBeforeUnmount(() => {
                 <svg class="bw-user-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                 <span>{{ t('common.walletLanding') }}</span>
               </a>
-              <div v-if="isCrmEligible" class="bw-user-menu-separator"></div>
-              <a v-if="isCrmEligible" :href="CRM_URL" class="bw-user-menu-item" role="menuitem" @click="closeUserMenu">
-                <svg class="bw-user-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <path d="M19 12H5" />
-                  <path d="m12 19-7-7 7-7" />
-                </svg>
-                <span>{{ t('common.backToCrm') }}</span>
-              </a>
+              <StaffPortalSwitcher v-if="userMenuOpen" current="staff_wallet" :load-access="loadStaffPortalAccess" />
               <button type="button" class="bw-user-menu-item bw-user-menu-item--danger" role="menuitem" @click="signOut">
                 <svg class="bw-user-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
