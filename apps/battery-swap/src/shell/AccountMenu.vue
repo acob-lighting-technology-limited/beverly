@@ -7,9 +7,12 @@
       aria-haspopup="menu"
       :aria-expanded="open"
       data-testid="account-menu"
-      @click.stop="open = !open"
+      @click.stop="toggleAccountMenu"
     >
-      <span class="acct-avatar">{{ auth.userInitials }}</span>
+      <span class="acct-avatar" aria-hidden="true">
+        <img v-if="profilePhoto" :src="profilePhoto" alt="" data-testid="account-avatar-photo" @error="profilePhoto = ''" />
+        <template v-else>{{ auth.userInitials }}</template>
+      </span>
       <span class="acct-meta"><strong>{{ firstName }}</strong><small>{{ auth.roleLabel }}</small></span>
     </button>
 
@@ -17,7 +20,10 @@
     <Transition name="acct-pop">
       <div v-show="open" class="acct-menu glass" role="menu" aria-label="Account menu" @click.stop>
         <div class="acct-head">
-          <span class="acct-avatar acct-avatar--lg">{{ auth.userInitials }}</span>
+          <span class="acct-avatar acct-avatar--lg" aria-hidden="true">
+            <img v-if="profilePhoto" :src="profilePhoto" alt="" @error="profilePhoto = ''" />
+            <template v-else>{{ auth.userInitials }}</template>
+          </span>
           <span class="acct-who"><strong>{{ auth.displayName }}</strong><small>{{ auth.roleLabel }}</small></span>
         </div>
         <button type="button" class="acct-item" role="menuitem" data-testid="menu-profile" @click="show('profile')">
@@ -109,7 +115,7 @@
  * Profile and Shortcuts are read-only panels; Settings holds the mode and colour palette and tells you when
  * your session renews. Nothing here links to another portal.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { usePueAnalyticsStore } from "../stores/pue-analytics-store.js";
@@ -181,6 +187,27 @@ function signOut() {
   router.push("/login");
 }
 
+const profilePhoto = ref("");
+let profilePhotoRequest = 0;
+async function refreshProfilePhoto() {
+  if (!auth.isAuthenticated) return;
+  const request = ++profilePhotoRequest;
+  try {
+    const profile = await pueApi.getStaffProfile();
+    if (request === profilePhotoRequest) profilePhoto.value = profile.profile_picture_url ?? "";
+  } catch {
+    // Keep the last loaded photo during a temporary profile API outage.
+  }
+}
+watch(() => auth.isAuthenticated ? auth.user?.id : null, (userId) => {
+  profilePhotoRequest += 1;
+  profilePhoto.value = "";
+  if (userId) void refreshProfilePhoto();
+}, { immediate: true });
+function toggleAccountMenu() {
+  open.value = !open.value;
+  if (open.value) void refreshProfilePhoto();
+}
 function onPointerDown(event) {
   if (wrap.value && !wrap.value.contains(event.target)) open.value = false;
 }
@@ -213,6 +240,7 @@ onBeforeUnmount(() => {
   color: var(--on-gel); font-size: 13px; font-weight: 700; letter-spacing: .02em;
 }
 .acct-avatar--lg { width: 44px; height: 44px; font-size: 15px; }
+.acct-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .acct-meta { display: none; text-align: left; line-height: 1.15; }
 .acct-meta strong { display: block; font-size: 13px; font-weight: 650; }
 .acct-meta small { display: block; font-size: 12px; color: var(--acob-muted); }

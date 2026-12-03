@@ -105,6 +105,9 @@ export function formatPueDate(value) {
 }
 
 export const pueApi = {
+  async getStaffProfile() {
+    return request("GET", "/staff-profile");
+  },
   async getStaffPortalAccess() {
     return (await request("GET", "/portal-access")).portal_access;
   },
