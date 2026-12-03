@@ -1,5 +1,5 @@
 <template>
-  <section class="reg" aria-label="Battery swap dashboard" data-testid="battery-dashboard">
+  <section class="reg" :data-layout="store.insightsLayouts.swaps" aria-label="Battery swap dashboard" data-testid="battery-dashboard">
     <header class="dash-head">
       <div>
         <h1 class="reg-title">Dashboard</h1>
@@ -41,7 +41,7 @@
     </div>
 
     <div class="dash-grid">
-      <article class="panel surface span-8">
+      <article class="panel surface swap-trend">
         <div class="panel-head">
           <div>
             <h2 class="panel-title">Swaps by day</h2>
@@ -61,7 +61,7 @@
         <p v-else class="panel-empty">{{ store.swapsLoading ? "Loading…" : "No data to chart." }}</p>
       </article>
 
-      <article class="panel surface span-4" data-testid="fleet-panel">
+      <article class="panel surface swap-fleet" data-testid="fleet-panel">
         <div class="panel-head">
           <div>
             <h2 class="panel-title">Batteries right now</h2>
@@ -80,12 +80,12 @@
         </template>
       </article>
 
-      <article class="panel surface span-7">
+      <article class="panel surface swap-summary">
         <div class="panel-head"><h2 class="panel-title">What stands out</h2></div>
         <InsightList :items="insights" />
       </article>
 
-      <article class="panel surface span-5">
+      <article class="panel surface swap-hours">
         <div class="panel-head">
           <div>
             <h2 class="panel-title">Busiest hours</h2>
@@ -163,4 +163,19 @@ onMounted(() => {
 <style scoped>
 .board-split { min-width: 0; }
 .swap-link { margin-left: 0; font-size: 13px; }
+.swap-trend { grid-area: trend; }
+.swap-fleet { grid-area: fleet; }
+.swap-summary { grid-area: summary; }
+.swap-hours { grid-area: hours; }
+.dash-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "trend fleet" "summary hours"; }
+[data-layout="trends"] .dash-grid,
+[data-layout="operations"] .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+[data-layout="trends"] .dash-grid { grid-template-areas: "trend trend" "hours hours" "fleet summary"; }
+[data-layout="operations"] .dash-grid { grid-template-areas: "fleet summary" "trend hours"; }
+[data-layout="operations"] .panel { padding: clamp(14px, 2vw, 22px); }
+@media (max-width: 760px) {
+  .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trend" "fleet" "summary" "hours"; }
+  [data-layout="trends"] .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trend" "hours" "fleet" "summary"; }
+  [data-layout="operations"] .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "fleet" "summary" "trend" "hours"; }
+}
 </style>

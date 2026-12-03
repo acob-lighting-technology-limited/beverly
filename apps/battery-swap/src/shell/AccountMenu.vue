@@ -49,14 +49,16 @@
           </dl>
 
           <div v-else-if="panel === 'settings'">
-            <section v-if="auth.user?.role === 'super-admin'" class="acct-group">
-              <h3>Appliance repayments</h3>
-              <label>
-                <input type="checkbox" :checked="manualPayments === true" :disabled="manualPayments === null || paymentSettingsBusy" data-testid="settings-manual-appliance-payment" @change="savePaymentSetting($event.target.checked)" />
-                Allow manual repayments
-              </label>
-              <p class="acct-note">Controls cash, bank transfer and POS repayments across PUE. Paystack and deposits recorded at sale are unaffected.</p>
-              <p v-if="paymentSettingsMessage" class="acct-note" role="status">{{ paymentSettingsMessage }}</p>
+            <section v-if="auth.user?.role === 'super-admin'" class="acct-group acct-repayments" aria-labelledby="acct-repayments-title">
+              <h3 id="acct-repayments-title">Appliance repayments</h3>
+              <div class="acct-setting-row" :aria-busy="paymentSettingsBusy">
+                <div>
+                  <label for="acct-manual-payments">Allow manual repayments</label>
+                  <p id="acct-manual-help" class="acct-note">Cash, bank transfer and POS across PUE. Paystack and sale deposits stay available.</p>
+                </div>
+                <input id="acct-manual-payments" class="acct-switch" type="checkbox" role="switch" aria-describedby="acct-manual-help acct-manual-status" :checked="manualPayments === true" :disabled="manualPayments === null || paymentSettingsBusy" data-testid="settings-manual-appliance-payment" @change="savePaymentSetting($event.target.checked)" />
+              </div>
+              <p id="acct-manual-status" class="acct-note acct-setting-status" role="status">{{ paymentSettingsBusy ? (manualPayments === null ? 'Checking current setting…' : 'Saving…') : paymentSettingsMessage || (manualPayments === true ? 'Enabled' : manualPayments === false ? 'Disabled' : 'Setting unavailable') }}</p>
               <button v-if="manualPayments === null && !paymentSettingsBusy" type="button" class="reg-btn" data-testid="settings-payment-retry" @click="loadPaymentSettings">Retry</button>
             </section>
             <section class="acct-group">
@@ -72,6 +74,13 @@
                   <span class="acct-swatch" aria-hidden="true"><i v-for="c in p.swatch" :key="c" :style="{ background: c }" /></span>
                   <span class="acct-pal-text"><strong>{{ p.label }}</strong><small>{{ p.note }}</small></span>
                 </button>
+              </div>
+            </section>
+            <section class="acct-group">
+              <h3>Dashboard layouts</h3>
+              <div class="acct-palettes">
+                <InsightsLayoutPicker label="Appliance Insights" workspace="appliances" :model-value="analytics.insightsLayouts.appliances" @update:model-value="analytics.setInsightsLayout('appliances', $event)" />
+                <InsightsLayoutPicker label="Battery Swap" workspace="swaps" :model-value="analytics.insightsLayouts.swaps" @update:model-value="analytics.setInsightsLayout('swaps', $event)" />
               </div>
             </section>
             <section class="acct-group">
@@ -102,6 +111,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useBatterySwapAuthStore } from "../stores/auth";
+import { usePueAnalyticsStore } from "../stores/pue-analytics-store.js";
+import InsightsLayoutPicker from "../charts/InsightsLayoutPicker.vue";
 import { PALETTES, palette, setPalette, setTheme, theme } from "../lib/theme.js";
 import { tokenExpiryMs } from "../lib/session.js";
 import { pueApi } from "../services/pue-api.js";
@@ -110,6 +121,7 @@ const MODES = [{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 const PORTAL_NAMES = { crm: "CRM", staff_wallet: "Staff wallet", call: "Beverly Call", pue: "Beverly PUE" };
 
 const auth = useBatterySwapAuthStore();
+const analytics = usePueAnalyticsStore();
 const router = useRouter();
 const open = ref(false);
 const panel = ref(null);
@@ -227,6 +239,19 @@ onBeforeUnmount(() => {
 .acct-group { margin-bottom: 18px; }
 .acct-group h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--acob-muted); }
 .acct-note { margin: 0; font-size: 14px; line-height: 1.5; color: var(--acob-soft); }
+.acct-repayments { border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); padding: 12px 14px; }
+.acct-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px; align-items: start; gap: 10px; }
+.acct-setting-row label { font-size: 14px; font-weight: 700; }
+.acct-setting-row .acct-note, .acct-setting-status { font-size: 13px; margin-top: 4px; }
+.acct-switch { appearance: none; position: relative; display: grid; align-content: center; justify-items: start; width: 48px; height: 44px; margin: 0; border: 0; background: transparent; color: var(--acob-text); cursor: pointer; border-radius: 999px; }
+.acct-switch::before { content: ""; box-sizing: border-box; width: 100%; height: 25px; border-radius: 999px; border: 1px solid var(--acob-muted); background: var(--surface-inset); grid-area: 1 / 1; }
+.acct-switch::after { content: ""; width: 17px; height: 17px; margin: 4px; border-radius: 50%; background: currentColor; grid-area: 1 / 1; }
+.acct-switch:checked { color: var(--on-gel); }
+.acct-switch:checked::before { background: var(--gel-mid); border-color: transparent; }
+.acct-switch:checked::after { transform: translateX(23px); }
+.acct-switch:focus-visible { outline: 2px solid var(--acob-focus); outline-offset: 2px; }
+.acct-switch:disabled { opacity: .55; cursor: default; }
+.acct-setting-status { font-weight: 650; }
 .acct-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--lg-fill-inset); border: 1px solid var(--lg-border); }
 .acct-seg button { min-height: 38px; padding: 0 20px; border: 0; border-radius: 999px; background: transparent; color: var(--acob-text); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .acct-seg button.on { background: var(--gel-mid); color: var(--on-gel); box-shadow: none; }
