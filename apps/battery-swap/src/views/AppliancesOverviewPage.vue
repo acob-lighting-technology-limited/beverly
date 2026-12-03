@@ -1,9 +1,9 @@
 <template>
-  <section class="reg" aria-label="Appliances dashboard" data-testid="appliances-overview">
+  <section class="reg appliance-insights" :data-layout="store.insightsLayouts.appliances" aria-label="Appliances dashboard" data-testid="appliances-overview">
     <header class="dash-head">
       <div>
         <h1 class="reg-title">Appliances</h1>
-        <p class="reg-blurb">Fridges, freezers and grinders sold to Beverly customers, in full or by instalment.</p>
+        <p class="reg-blurb">Sales, repayments and stock</p>
       </div>
       <div class="dash-tools">
         <PeriodPicker :model-value="store.days" @update:model-value="change" />
@@ -26,6 +26,27 @@
         <span class="board-note">{{ owedNote }}</span>
       </router-link>
 
+      <div class="board-lead surface" data-testid="stat-received">
+        <span class="board-label">Amount received</span>
+        <span class="board-owed">
+          <span v-if="loading" class="reg-skeleton" aria-hidden="true" />
+          <template v-else>{{ a ? naira(a.totals.collectedMinor) : "—" }}</template>
+        </span>
+        <span class="board-note">Payments in this period</span>
+      </div>
+
+      <div class="board-lead surface" data-testid="stat-sold-value">
+        <span class="board-label">Amount sold</span>
+        <span class="board-owed">
+          <span v-if="loading" class="reg-skeleton" aria-hidden="true" />
+          <template v-else>{{ a?.totals.soldValueMinor != null ? naira(a.totals.soldValueMinor) : "—" }}</template>
+        </span>
+        <span class="board-note">Sales value this period, excluding cancellations</span>
+      </div>
+    </div>
+
+    <div class="dash-grid">
+    <div class="board insight-kpis insight-operations" aria-label="Stock and operations">
       <div class="board-split surface" data-testid="stat-stock">
         <span class="board-label">Stock</span>
         <div class="stockbar" role="img" :aria-label="stockSummary">
@@ -48,12 +69,10 @@
       </ul>
     </div>
 
-    <div class="dash-grid">
       <article class="panel surface insight-trend">
         <div class="panel-head">
           <div>
             <h2 class="panel-title">Sales and collections by day</h2>
-            <p class="panel-note">Appliances sold (bars) and money collected (line).</p>
           </div>
           <span class="source source--ok">Beverly database</span>
         </div>
@@ -122,20 +141,15 @@
         </div>
       </article>
 
-      <article class="panel surface insight-start">
-        <h2 class="panel-title">Get started</h2>
-        <ol class="app-steps">
-          <li><router-link to="/appliance-types">Add what you sell</router-link> to the catalogue, with a standard price.</li>
-          <li><router-link to="/appliance-units">Register each unit</router-link> by serial number as it arrives.</li>
-          <li><router-link to="/appliance-sales">Sell a unit</router-link> to a Beverly customer, then record each payment.</li>
-          <li><router-link to="/appliance-faults">Log faults</router-link> and follow them until they are fixed.</li>
-        </ol>
-      </article>
-
-      <article class="panel surface insight-control" data-testid="remote-control-note">
-        <h2 class="panel-title">Remote on/off</h2>
-        <p class="app-note">Not connected. Switching an appliance on or off needs a hardware provider, and none is set up yet, so nothing here can claim to switch a device. When a provider is connected, control and its confirmation will appear here.</p>
-      </article>
+      <footer class="insight-links">
+        <nav aria-label="Appliance tools">
+          <router-link to="/appliance-types">Catalogue</router-link>
+          <router-link to="/appliance-units">Inventory</router-link>
+          <router-link to="/appliance-sales">Sales</router-link>
+          <router-link to="/appliance-faults">Faults and service</router-link>
+        </nav>
+        <p data-testid="remote-control-note">Remote appliance control · Not connected</p>
+      </footer>
     </div>
   </section>
 </template>
@@ -196,29 +210,52 @@ onMounted(() => { void reload(); void store.loadNoticeActivity(); });
 
 <style scoped>
 .board-split { min-width: 0; }
+.appliance-insights .dash-head { align-items: center; gap: 12px; margin: 4px 0 14px; }
+.appliance-insights .reg-title { font-size: clamp(28px, 3vw, 38px); }
+.appliance-insights .reg-blurb { margin-top: 4px; font-size: 14px; }
 .dash-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .swap-link { margin-left: 0; font-size: 13px; }
-.fix-note { margin-top: 16px; }
-.app-steps { margin: 14px 0 0; padding-left: 20px; display: grid; gap: 10px; font-size: 14px; line-height: 1.5; }
-.app-steps a { color: var(--acob-accent); font-weight: 700; text-underline-offset: 3px; }
-.app-note { margin: 12px 0 0; color: var(--acob-muted); font-size: 14px; line-height: 1.6; }
-.insight-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0; border: 0; background: transparent; }
-.insight-kpis > * { padding: 18px; min-width: 0; border-radius: var(--acob-radius-md); }
-.dash-grid { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(230px, 1fr); grid-template-areas: "trend faults" "table notices" "start summary" ". control"; align-items: start; }
+.fix-note { margin-top: 8px; }
+.insight-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; padding: 0; border: 0; background: transparent; }
+.insight-kpis > * { padding: 12px 14px; min-width: 0; border-radius: var(--acob-radius-md); }
+.insight-kpis .board-label { margin: 0; }
+.insight-kpis .board-owed { display: block; min-height: 0; margin: 6px 0 0; font-size: clamp(24px, 2.65vw, 36px); overflow-wrap: anywhere; }
+.insight-kpis .board-note { margin-top: 6px; line-height: 1.3; }
+.insight-kpis .board-owed .reg-skeleton { display: block; max-width: 100%; }
+.insight-operations { grid-area: ops; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); margin-bottom: 0; }
+.dash-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 2.4fr) minmax(230px, 1fr); grid-template-areas: "trend faults" "table notices" "ops summary" "links links"; align-items: start; }
+[data-layout="trends"] .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "trend trend" "table table" "ops ops" "faults summary" "notices notices" "links links"; }
+[data-layout="operations"] .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "ops ops" "notices faults" "notices summary" "trend table" "links links"; }
+.dash-grid > .panel { padding: clamp(12px, 1.6vw, 18px); border-radius: var(--acob-radius-md); }
+.dash-grid .panel-head { gap: 8px; margin-bottom: 10px; }
+.dash-grid .panel-title { font-size: 16px; }
+.dash-grid .panel-empty { padding-block: 14px; }
+.insight-trend :deep(.tc-svg) { max-height: 300px; }
+.insight-operations .board-rows > li > a { padding: 6px 0; }
+.insight-operations .board-rows b { font-size: 20px; }
+.insight-operations .stockbar { height: 14px; margin-top: 6px; }
+.insight-operations .stocklist { margin-top: 6px; gap: 4px 12px; }
 .insight-trend { grid-area: trend; } .insight-faults { grid-area: faults; }
 .insight-table { grid-area: table; } .insight-summary { grid-area: summary; }
 .insight-notices { grid-area: notices; }
 .notice-list { list-style: none; padding: 0; margin: 0; }
-.notice-list li { display: grid; gap: 3px; padding-block: 10px; border-bottom: 1px solid var(--acob-line); }
+.notice-list li { display: grid; gap: 2px; padding-block: 6px; border-bottom: 1px solid var(--acob-line); }
 .notice-list small { font-size: .8125rem; color: var(--acob-muted); }
-.insight-start { grid-area: start; } .insight-control { grid-area: control; }
+.insight-links { grid-area: links; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 4px 0; font-size: 13px; }
+.insight-links nav { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.insight-links a { color: inherit; text-underline-offset: 3px; }
+.insight-links p { margin: 0; color: var(--acob-muted); }
 .dash-grid > * { min-width: 0; }
-.insight-table-tools { margin-block: 8px 14px; }
+.insight-table-tools { margin-block: 4px 8px; }
 .insight-table-scroll { overflow-x: auto; }
 .insight-table-scroll th { position: sticky; top: 0; }
+.insight-table-scroll :is(th, td) { padding: 9px 10px; }
 @media (max-width: 760px) {
-  .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trend" "table" "notices" "faults" "summary" "start" "control"; }
+  .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trend" "table" "ops" "notices" "faults" "summary" "links"; }
+  [data-layout="trends"] .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trend" "table" "ops" "faults" "summary" "notices" "links"; }
+  [data-layout="operations"] .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "ops" "notices" "faults" "summary" "trend" "table" "links"; }
   .insight-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .insight-kpis > :first-child { grid-column: 1 / -1; }
+  .insight-operations > * { grid-column: 1 / -1; }
 }
 </style>

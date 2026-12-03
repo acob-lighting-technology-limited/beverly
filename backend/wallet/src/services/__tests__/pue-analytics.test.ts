@@ -87,7 +87,7 @@ describe('appliance analytics', () => {
             ],
             faults: [], now: NOW, days: 7,
         });
-        expect(result.totals).toMatchObject({ unitsTotal: 4, soldInWindow: 2, collectedMinor: 500_000, activeSales: 2, outstandingMinor: 1_000_000 });
+        expect(result.totals).toMatchObject({ unitsTotal: 4, soldInWindow: 2, soldValueMinor: 1_500_000, collectedMinor: 500_000, activeSales: 2, outstandingMinor: 1_000_000 });
         expect(result.totals.paidShare).toBeCloseTo(1 / 3);
         expect(result.unitsByStatus).toMatchObject({ in_stock: 1, sold: 2, faulty: 1 });
         expect(result.byType[0]).toMatchObject({ name: 'Chest freezer', sold: 1 });

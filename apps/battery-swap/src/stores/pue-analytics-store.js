@@ -5,12 +5,17 @@
  */
 import { defineStore } from "pinia";
 import { pueApi } from "../services/pue-api.js";
+import { isInsightsLayout, readInsightsLayout, saveInsightsLayout } from "../lib/insights-layout.js";
 
 export const PERIODS = [7, 30, 90];
 
 export const usePueAnalyticsStore = defineStore("pue-analytics", {
   state: () => ({
     days: 30,
+    insightsLayouts: {
+      appliances: readInsightsLayout("appliances"),
+      swaps: readInsightsLayout("swaps"),
+    },
     swaps: null,
     swapsLoading: false,
     swapsError: null,
@@ -22,6 +27,12 @@ export const usePueAnalyticsStore = defineStore("pue-analytics", {
   }),
 
   actions: {
+    setInsightsLayout(workspace, layout) {
+      if (!Object.hasOwn(this.insightsLayouts, workspace) || !isInsightsLayout(layout)) return;
+      this.insightsLayouts[workspace] = layout;
+      saveInsightsLayout(workspace, layout);
+    },
+
     async loadSwaps(days = this.days) {
       this.days = days;
       this.swapsLoading = true;

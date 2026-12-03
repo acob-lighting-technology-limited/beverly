@@ -214,12 +214,13 @@ export function buildApplianceAnalytics(input: {
 
     const byType = new Map<string, { typeId: string; name: string; category: string; sold: number; valueMinor: number }>();
     const bySaleType = { full: 0, instalment: 0 };
-    let soldInWindow = 0;
+    let soldInWindow = 0, soldValueMinor = 0;
     for (const sale of salesInWindow) {
         if (sale.status === 'cancelled') continue;
         const at = toMs(sale.created_at);
         if (at === null) continue;
         soldInWindow += 1;
+        soldValueMinor += sale.total_minor;
         bySaleType[sale.sale_type] += 1;
         const day = daily.get(dayKey(at));
         if (day) day.sales += 1;
@@ -257,6 +258,7 @@ export function buildApplianceAnalytics(input: {
         totals: {
             unitsTotal: units.length,
             soldInWindow,
+            soldValueMinor,
             collectedMinor,
             activeSales: activeCount,
             outstandingMinor: activeValueMinor - activePaidMinor,

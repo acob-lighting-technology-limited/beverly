@@ -62,7 +62,8 @@ const walletRbac = read("backend/wallet/src/services/rbac.ts");
 assert.match(walletRbac, /['"]operations-officer['"]\s*:/, "wallet RBAC must define operations officers");
 
 const adminShell = read("apps/admin/src/components/AppShell.vue");
-assert.match(adminShell, /operations-officer/, "wallet navigation must expose CRM to operations officers");
+assert.match(adminShell, /StaffPortalSwitcher/, "wallet navigation must mount StaffPortalSwitcher for portal-grant navigation");
+assert.match(adminShell, /portal_access/, "wallet navigation must load staff portal_access grants");
 
 const crmAuth = read("backend/src/services/supabase-service.js");
 assert.match(crmAuth, /CRM_STAFF_ROLES/, "CRM login must use an explicit staff allowlist");

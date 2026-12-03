@@ -226,7 +226,10 @@ async function staffActorFromAuthUser(user = {}, fallback = {}) {
     stationIds,
     passwordResetRequired: staff.password_reset_required === true,
     email: staff.email || user.email || fallback.email || "",
-    crmAllowed: crmPortalAllowed(roleId, portalAccess)
+    crmAllowed: crmPortalAllowed(roleId, portalAccess),
+    portalAccess: ["super-admin", "super_admin"].includes(roleId.trim().toLowerCase())
+      ? ["crm", "staff_wallet", "pue", "call"]
+      : portalAccess ?? []
   };
 }
 
