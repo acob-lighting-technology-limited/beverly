@@ -151,6 +151,8 @@ Two materials, each with one job. Glass is for what floats above the page: the r
 
 The palette is the Beverly Call one: pearl and cream grounds, a single yellow for every action, and dark ink for text. The product is an operations tool, so the glass serves scanning first: text sits on enough fill to stay readable, status uses small lit dots, and numbers stay tabular.
 
+Use the shared `reg-badge--cancelled` for cancelled records. The `--status-cancelled` and `--status-cancelled-bg` tokens use the theme’s red status ink and tinted fill across all palettes. Keep the visible status label alongside the colour and dot.
+
 **Key Characteristics:**
 - One accent, Beverly yellow, as a flat fill; everything else is cream, pearl, glass and ink.
 - Light is frosted white glass over cream; dark is smoked glass over near-black.

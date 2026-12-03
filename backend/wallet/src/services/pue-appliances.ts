@@ -63,6 +63,8 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 customer_not_active: ['That customer is not active.', 409],
                 meter_not_on_customer: ['Choose an active meter mapped to this customer in Management → Accounts.', 400],
                 terms_required: ['Confirm the current sale and payment terms.', 400],
+                legacy_plan_not_eligible: ['This sale already has a schedule, has an open checkout, or is no longer eligible.', 409],
+                legacy_schedule_mismatch: ['Use distinct due dates and positive amounts that match the outstanding balance.', 409],
                 balance_changed: ['The balance changed. Reopen the sale before recording payment.', 409],
                 checkout_pending: ['Use Check payment to resolve the open Paystack checkout first.', 409],
                 sale_not_found: ['That sale does not exist.', 404],
@@ -202,10 +204,14 @@ export const recoveryCaseSchema = z.object({
     caseType: z.enum(['overdue', 'cancellation', 'repossession']), reason: text(3, 500),
     promisedOn: z.iso.date().nullable().optional(), visitOn: z.iso.date().nullable().optional(),
 }).strict();
+export const recoveryStatusSchema = z.enum(['open', 'contacted', 'promised', 'scheduled', 'resolved', 'cancelled']);
 export const recoveryUpdateSchema = z.object({
-    status: z.enum(['open', 'contacted', 'promised', 'scheduled', 'resolved', 'cancelled']),
+    status: recoveryStatusSchema,
     promisedOn: z.iso.date().nullable().optional(), visitOn: z.iso.date().nullable().optional(), resolution: optionalText(500),
-}).strict().refine((v) => v.status !== 'resolved' || Boolean(v.resolution), { message: 'Record the resolution.', path: ['resolution'] });
+}).strict()
+    .refine((v) => v.status !== 'resolved' || Boolean(v.resolution), { message: 'Record the resolution.', path: ['resolution'] })
+    .refine((v) => v.status !== 'promised' || Boolean(v.promisedOn), { message: 'Choose the promised payment date.', path: ['promisedOn'] })
+    .refine((v) => v.status !== 'scheduled' || Boolean(v.visitOn), { message: 'Choose the visit date.', path: ['visitOn'] });
 export const meterActionSchema = z.object({ action: z.enum(['disconnect', 'reconnect']), reason: text(3, 500), source: z.enum(['manual', 'automation']).default('manual') }).strict();
 
 export function requireIdempotencyKey(value: unknown): string {
@@ -381,6 +387,17 @@ export async function createRecoveryCase(saleId: string, body: unknown, actorId:
     const { data, error } = await adminClient.from('pue_appliance_recovery_cases').insert({ sale_id: saleId, case_type: input.caseType, reason: input.reason, promised_on: input.promisedOn ?? null, visit_on: input.visitOn ?? null, created_by: actorId }).select('*').single();
     if (error) throw mapDbError(error); return data;
 }
+export async function listApplianceRecoveryCases(opts: { limit: number; offset: number; status?: string }) {
+    const query = adminClient.from('pue_appliance_recovery_cases')
+        .select('id,sale_id,case_type,status,reason,promised_on,visit_on,pue_appliance_sales(customers(full_name),pue_appliances(serial_number))', { count: 'exact' })
+        .order('created_at', { ascending: false }).order('id').range(opts.offset, opts.offset + opts.limit - 1);
+    if (opts.status) query.eq('status', recoveryStatusSchema.parse(opts.status));
+    else query.in('status', ['open', 'contacted', 'promised', 'scheduled']);
+    const { data, count, error } = await query;
+    if (error) throw mapDbError(error);
+    return { items: data ?? [], total: count ?? 0 };
+}
+
 export async function updateRecoveryCase(id: string, body: unknown) {
     uuid.parse(id); const input = recoveryUpdateSchema.parse(body);
     const { data, error } = await adminClient.from('pue_appliance_recovery_cases').update({ status: input.status, promised_on: input.promisedOn ?? null, visit_on: input.visitOn ?? null, resolution: input.resolution ?? null, resolved_at: input.status === 'resolved' ? new Date().toISOString() : null }).eq('id', id).select('*').maybeSingle();

@@ -105,6 +105,9 @@ export function formatPueDate(value) {
 }
 
 export const pueApi = {
+  async getStaffProfile() {
+    return request("GET", "/staff-profile");
+  },
   async getStaffPortalAccess() {
     return (await request("GET", "/portal-access")).portal_access;
   },
@@ -169,17 +172,29 @@ export const pueApi = {
   async recordScheduledAppliancePayment(id, body, idempotencyKey) {
     return (await request("POST", `/appliance-sales/${id}/scheduled-payment`, body, { idempotencyKey })).sale;
   },
-  async startAppliancePaystack(id, instalmentIds) {
-    return (await request("POST", `/appliance-sales/${id}/paystack`, { instalmentIds })).checkout;
+  async startAppliancePaystack(id, instalmentIds, channel) {
+    return (await request("POST", `/appliance-sales/${id}/paystack`, { instalmentIds, channel })).checkout;
   },
-  async verifyAppliancePaystack(id) {
-    return request("POST", `/appliance-sales/${id}/paystack/verify`, {});
+  async listFinanceExceptions(params) {
+    return request("GET", `/appliance-finance-exceptions${query(params)}`);
+  },
+  async reconcileLegacyPlan(id, body) {
+    return (await request("POST", `/appliance-sales/${id}/reconcile-legacy`, body)).sale;
+  },
+  async verifyAppliancePaystack(id, reference) {
+    return request("POST", `/appliance-sales/${id}/paystack/verify`, { reference });
+  },
+  async syncApplianceCrmPhone(id) {
+    return request("POST", `/appliance-sales/${id}/crm-phone-sync`, {});
   },
   async createReceiptUpload(id, file) {
     const data = await request("POST", `/appliance-sales/${id}/receipt-upload`, { fileName: file.name, contentType: file.type });
     const response = await fetch(data.upload.signedUrl, { method: "PUT", headers: { "Content-Type": file.type, "x-upsert": "false" }, body: file });
     if (!response.ok) throw new PueApiError("The receipt could not be uploaded.", "receipt_upload_failed", response.status);
     return data.upload.path;
+  },
+  async listRecoveryCases(params) {
+    return request("GET", `/appliance-recovery-cases${query(params)}`);
   },
   async createRecoveryCase(id, body) {
     return (await request("POST", `/appliance-sales/${id}/recovery-cases`, body)).item;

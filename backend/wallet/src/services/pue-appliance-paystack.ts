@@ -1,6 +1,6 @@
 import { adminClient } from '../db/supabase.js';
 import { env } from '../config/env.js';
-import { initializeTransaction, verifiedPrincipalAmount, verifyTransaction, type VerifyResult } from '../adapters/paystack.js';
+import { createAssistedPaystackCharge, initializeTransaction, verifiedPrincipalAmount, verifyTransaction, type AssistedPaystackChannel, type VerifyResult } from '../adapters/paystack.js';
 import { logAction } from './audit.js';
 import { mapDbError, PueApplianceError } from './pue-appliances.js';
 
@@ -9,7 +9,7 @@ type ApplyResult = { status: 'ignored' | 'fulfilled' | 'already_fulfilled' | 'bl
 
 const referenceFor = (saleId: string, attempt: number) => `${PUE_APPLIANCE_REFERENCE_PREFIX}${saleId.replace(/-/g, '')}-${attempt}`;
 
-export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string) {
+export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string, channel?: AssistedPaystackChannel) {
     if (!env.PAYSTACK_PAYMENTS_ENABLED || !env.PAYSTACK_SECRET_KEY) throw new PueApplianceError('online_payments_disabled', 'Online payments are not enabled for this deployment.', 503);
     const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,term_months,total_minor,customers(email),pue_appliance_payments(amount_minor)').eq('id', saleId);
     if (customerId) query.eq('customer_id', customerId);
@@ -39,7 +39,7 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     if (amountMinor <= 0) throw new PueApplianceError('balance_changed', 'This sale has no outstanding balance.', 409);
     const { data: attempts, error: attemptsError } = await adminClient.from('pue_appliance_paystack_attempts').select('reference,status,authorization_url,instalment_ids').eq('sale_id', saleId).order('created_at', { ascending: false });
     if (attemptsError) throw mapDbError(attemptsError);
-    const same = (attempts ?? []).find((attempt) => attempt.status === 'initialized' && attempt.authorization_url && JSON.stringify([...attempt.instalment_ids].sort()) === JSON.stringify([...instalmentIds].sort()));
+    const same = !channel && (attempts ?? []).find((attempt) => attempt.status === 'initialized' && attempt.authorization_url && JSON.stringify([...attempt.instalment_ids].sort()) === JSON.stringify([...instalmentIds].sort()));
     if (same) return { reference: same.reference, authorizationUrl: same.authorization_url, amountMinor, reused: true };
     if (attempts?.some((attempt) => attempt.status === 'initialized' || attempt.status === 'needs_review')) {
         throw new PueApplianceError('checkout_pending', 'Use Check payment to resume your previous checkout or find its support reference.', 409);
@@ -50,12 +50,24 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     const { error: insertError } = await adminClient.from('pue_appliance_paystack_attempts').insert({ reference, sale_id: saleId, instalment_ids: instalmentIds, amount_minor: amountMinor, created_by: actorId });
     if (insertError) throw mapDbError(insertError);
     try {
+        const metadata = { purpose: full ? 'pue_appliance_full' : 'pue_appliance_instalment', saleId, instalmentIds };
+        if (channel) {
+            const instructions = await createAssistedPaystackCharge({ email, amountMinor, reference, metadata }, channel);
+            const { error: saveError } = await adminClient.from('pue_appliance_paystack_attempts')
+                .update({ assisted_instructions: { ...instructions, channel } }).eq('reference', reference);
+            if (saveError) throw saveError;
+            return { reference, authorizationUrl: null, amountMinor, reused: false, instructions };
+        }
         const callback = new URL(customerId ? 'appliance-payments' : 'appliance-repayments', (customerId ? env.CUSTOMER_APP_URL : env.PUE_PORTAL_URL).replace(/\/+$/, '') + '/');
         callback.searchParams.set('sale', saleId);
-        const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata: { purpose: full ? 'pue_appliance_full' : 'pue_appliance_instalment', saleId, instalmentIds } });
-        await adminClient.from('pue_appliance_paystack_attempts').update({ authorization_url: init.authorization_url }).eq('reference', reference);
+        const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata });
+        const { error: saveError } = await adminClient.from('pue_appliance_paystack_attempts').update({ authorization_url: init.authorization_url }).eq('reference', reference);
+        if (saveError) throw saveError;
         return { reference, authorizationUrl: init.authorization_url, amountMinor, reused: false };
     } catch {
+        await adminClient.from('pue_appliance_paystack_attempts')
+            .update({ status: 'needs_review', review_reason: 'initialization_unconfirmed' })
+            .eq('reference', reference).eq('status', 'initialized');
         throw new PueApplianceError('paystack_unavailable', `Paystack checkout could not be confirmed. Use Check payment or give support reference ${reference}.`, 503);
     }
 }
@@ -66,11 +78,19 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
     if (attempt.status === 'succeeded') return { status: 'already_fulfilled' };
     if (verified.reference !== reference) return { status: 'blocked', reason: 'reference_mismatch' };
     if (verified.status !== 'success') {
-        if (verified.status === 'failed' || verified.status === 'abandoned') await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'failed', review_reason: `verify_status=${verified.status}` }).eq('reference', reference).eq('status', 'initialized');
-        return { status: verified.status === 'failed' || verified.status === 'abandoned' ? 'failed' : 'ignored', reason: `verify_status=${verified.status}` };
+        const terminal = verified.status === 'failed' || verified.status === 'abandoned';
+        const canClose = attempt.status === 'initialized' || attempt.review_reason === 'initialization_unconfirmed';
+        if (terminal && canClose) {
+            const { error: closeError } = await adminClient.from('pue_appliance_paystack_attempts')
+                .update({ status: 'failed', review_reason: `verify_status=${verified.status}` }).eq('reference', reference)
+                .or('status.eq.initialized,and(status.eq.needs_review,review_reason.eq.initialization_unconfirmed)');
+            if (closeError) throw closeError;
+        }
+        return { status: terminal && canClose ? 'failed' : attempt.status === 'needs_review' ? 'blocked' : 'ignored', reason: `verify_status=${verified.status}` };
     }
     const principal = verifiedPrincipalAmount(verified);
-    if (principal !== Number(attempt.amount_minor) || verified.currency !== 'NGN') {
+    if (principal !== Number(attempt.amount_minor) || !Number.isSafeInteger(verified.amount)
+        || verified.amount < principal || verified.currency !== 'NGN') {
         await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: 'amount_or_currency_mismatch' }).eq('reference', reference);
         return { status: 'blocked', reason: 'amount_or_currency_mismatch' };
     }
@@ -87,23 +107,26 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
     return { status: 'fulfilled' };
 }
 
-export async function verifyAppliancePaystack(saleId: string) {
+export async function verifyAppliancePaystack(saleId: string, staff = false, reference?: string) {
     const { data, error } = await adminClient.from('pue_appliance_paystack_attempts')
-        .select('reference,status,authorization_url,instalment_ids').eq('sale_id', saleId)
+        .select('reference,status,authorization_url,instalment_ids,assisted_instructions,amount_minor').eq('sale_id', saleId)
         .in('status', ['initialized', 'needs_review']).order('created_at', { ascending: false });
     if (error) throw mapDbError(error);
     const results = [];
     for (const row of data ?? []) {
+        if (reference && row.reference !== reference) continue;
         const context = { reference: row.reference, instalmentIds: row.instalment_ids as string[] };
-        if (row.status === 'needs_review') {
+        if (row.status === 'needs_review' && !staff) {
             results.push({ ...context, status: 'blocked', reason: 'repayment_requires_review' });
             continue;
         }
         try {
             const outcome = await applyVerifiedAppliancePaystack(row.reference, await verifyTransaction(row.reference));
-            results.push({ ...context, ...outcome, authorizationUrl: outcome.status === 'ignored' ? row.authorization_url : null });
+            results.push({ ...context, ...outcome, authorizationUrl: outcome.status === 'ignored' ? row.authorization_url : null,
+                ...(staff && outcome.status === 'ignored' && row.assisted_instructions ? { instructions: row.assisted_instructions, amountMinor: row.amount_minor } : {}) });
         } catch {
-            results.push({ ...context, status: 'ignored', reason: 'paystack_unreachable', authorizationUrl: row.authorization_url });
+            results.push({ ...context, status: row.status === 'needs_review' ? 'blocked' : 'ignored', reason: 'paystack_unreachable', authorizationUrl: row.authorization_url,
+                ...(staff && row.assisted_instructions ? { instructions: row.assisted_instructions, amountMinor: row.amount_minor } : {}) });
         }
     }
     return { results };

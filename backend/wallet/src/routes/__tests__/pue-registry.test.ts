@@ -31,10 +31,10 @@ import { normalizePhone, toRow } from '../../services/pue-registry.js';
 const ID = '11111111-1111-4111-8111-111111111111';
 const ID2 = '22222222-2222-4222-8222-222222222222';
 
-async function app(role: string) {
+async function app(role: string, portalAccess: ('crm' | 'pue')[] = ['pue']) {
     const instance = Fastify();
     instance.decorate('requireStaff', () => async (req) => {
-        req.actor = { userId: 'u-1', actorId: 'u-1', email: null, type: 'staff', role, mfaVerified: true, stationIds: ['*'] };
+        req.actor = { userId: 'u-1', actorId: 'u-1', email: null, type: 'staff', role, mfaVerified: true, stationIds: ['*'], portalAccess };
     });
     await instance.register(pueRegistryRoutes, { prefix: '/api/v1/pue' });
     return instance;
@@ -44,6 +44,27 @@ const send = (instance: Awaited<ReturnType<typeof app>>, method: 'GET' | 'POST' 
 const auditActions = () => audit.log.mock.calls.map(([e]) => (e as { action: string }).action);
 
 beforeEach(() => { vi.clearAllMocks(); db.result = { data: null, error: null }; db.calls = []; });
+
+it('returns the shared profile photo of the signed-in PUE staff member', async () => {
+    const server = await app('operations-officer');
+    const photo = 'https://example.test/staff.png';
+    db.result = { data: { profile_picture_url: photo } };
+    try {
+        const response = await send(server, 'GET', '/staff-profile?userId=someone-else');
+        expect(response.statusCode).toBe(200);
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.json()).toEqual({ ok: true, profile_picture_url: photo });
+        expect(db.calls).toContainEqual({ table: 'users', op: 'or', arg: 'auth_user_id.eq.u-1,user_id.eq.u-1' });
+    } finally { await server.close(); }
+});
+
+it('refuses the staff profile when PUE is outside the account grants', async () => {
+    const server = await app('operations-officer', ['crm']);
+    try {
+        expect((await send(server, 'GET', '/staff-profile')).statusCode).toBe(403);
+        expect(db.calls).toEqual([]);
+    } finally { await server.close(); }
+});
 
 describe('pure helpers', () => {
     it('normalizes Nigerian phone numbers', () => {

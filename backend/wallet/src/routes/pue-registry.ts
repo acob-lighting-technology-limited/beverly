@@ -13,6 +13,7 @@
  */
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { adminClient } from '../db/supabase.js';
 import { logAction } from '../services/audit.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import {
@@ -39,6 +40,21 @@ const route: FastifyPluginAsync = async (fastify) => {
         reply.code(403).send({ error: 'forbidden', message: 'Your role cannot change the PUE registry.' });
         return false;
     };
+
+    fastify.get('/staff-profile', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const actor = req.actor;
+        if (!actor?.portalAccess?.includes('pue')) return reply.code(403).send({ error: 'portal_access_denied' });
+        const { data, error } = await adminClient.from('users')
+            .select('profile_picture_url')
+            .or(`auth_user_id.eq.${actor.userId},user_id.eq.${actor.userId}`)
+            .maybeSingle();
+        if (error) {
+            req.log.error({ err: error }, 'Unable to read PUE staff profile');
+            return reply.code(503).send({ error: 'profile_unavailable', message: 'Staff profile is temporarily unavailable.' });
+        }
+        return { ok: true, profile_picture_url: data?.profile_picture_url ?? null };
+    });
 
     fastify.get('/portal-access', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
