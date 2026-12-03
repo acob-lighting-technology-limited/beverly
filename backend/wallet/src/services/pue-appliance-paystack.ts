@@ -11,7 +11,7 @@ const referenceFor = (saleId: string, attempt: number) => `${PUE_APPLIANCE_REFER
 
 export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string) {
     if (!env.PAYSTACK_PAYMENTS_ENABLED || !env.PAYSTACK_SECRET_KEY) throw new PueApplianceError('online_payments_disabled', 'Online payments are not enabled for this deployment.', 503);
-    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,customers(email)').eq('id', saleId);
+    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,term_months,total_minor,customers(email),pue_appliance_payments(amount_minor)').eq('id', saleId);
     if (customerId) query.eq('customer_id', customerId);
     const { data: sale, error } = await query.maybeSingle();
     if (error) throw mapDbError(error); if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
@@ -23,10 +23,20 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
         if (linkError) throw mapDbError(linkError);
         if (!link) throw new PueApplianceError('sale_not_found', 'No active appliance plan is linked to your meter.', 404);
     }
-    const { data: rows, error: rowError } = await adminClient.from('pue_appliance_instalments').select('id,amount_minor,paid_minor,status').eq('sale_id', saleId).in('id', instalmentIds);
-    if (rowError) throw mapDbError(rowError);
-    if (!rows || rows.length !== instalmentIds.length || rows.some((row) => row.status !== 'scheduled')) throw new PueApplianceError('invalid_instalments', 'Choose unpaid months from this payment plan.', 409);
-    const amountMinor = rows.reduce((sum, row) => sum + Number(row.amount_minor) - Number(row.paid_minor), 0);
+    const full = sale.term_months === null;
+    if ((full && instalmentIds.length) || (!full && !instalmentIds.length)) {
+        throw new PueApplianceError('invalid_payment_selection', full ? 'Select the full balance.' : 'Choose unpaid months from this payment plan.', 409);
+    }
+    let amountMinor: number;
+    if (full) {
+        amountMinor = Number(sale.total_minor) - (sale.pue_appliance_payments ?? []).reduce((sum, row) => sum + Number(row.amount_minor), 0);
+    } else {
+        const { data: rows, error: rowError } = await adminClient.from('pue_appliance_instalments').select('id,amount_minor,paid_minor,status').eq('sale_id', saleId).in('id', instalmentIds);
+        if (rowError) throw mapDbError(rowError);
+        if (!rows || rows.length !== instalmentIds.length || rows.some((row) => row.status !== 'scheduled')) throw new PueApplianceError('invalid_instalments', 'Choose unpaid months from this payment plan.', 409);
+        amountMinor = rows.reduce((sum, row) => sum + Number(row.amount_minor) - Number(row.paid_minor), 0);
+    }
+    if (amountMinor <= 0) throw new PueApplianceError('balance_changed', 'This sale has no outstanding balance.', 409);
     const { data: attempts, error: attemptsError } = await adminClient.from('pue_appliance_paystack_attempts').select('reference,status,authorization_url,instalment_ids').eq('sale_id', saleId).order('created_at', { ascending: false });
     if (attemptsError) throw mapDbError(attemptsError);
     const same = (attempts ?? []).find((attempt) => attempt.status === 'initialized' && attempt.authorization_url && JSON.stringify([...attempt.instalment_ids].sort()) === JSON.stringify([...instalmentIds].sort()));
@@ -42,7 +52,7 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     try {
         const callback = new URL(customerId ? 'appliance-payments' : 'appliance-repayments', (customerId ? env.CUSTOMER_APP_URL : env.PUE_PORTAL_URL).replace(/\/+$/, '') + '/');
         callback.searchParams.set('sale', saleId);
-        const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata: { purpose: 'pue_appliance_instalment', saleId, instalmentIds } });
+        const init = await initializeTransaction({ email, amountMinor, reference, callbackUrl: callback.toString(), metadata: { purpose: full ? 'pue_appliance_full' : 'pue_appliance_instalment', saleId, instalmentIds } });
         await adminClient.from('pue_appliance_paystack_attempts').update({ authorization_url: init.authorization_url }).eq('reference', reference);
         return { reference, authorizationUrl: init.authorization_url, amountMinor, reused: false };
     } catch {
@@ -64,7 +74,9 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
         await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: 'amount_or_currency_mismatch' }).eq('reference', reference);
         return { status: 'blocked', reason: 'amount_or_currency_mismatch' };
     }
-    const { error: rpcError } = await adminClient.rpc('pue_record_scheduled_appliance_payment', { p_sale_id: attempt.sale_id, p_instalment_ids: attempt.instalment_ids, p_method: 'paystack', p_reference: reference, p_receipt_path: null, p_note: 'Paystack online payment', p_key: `paystack:${reference}`, p_actor: null });
+    const { error: rpcError } = !attempt.instalment_ids.length
+        ? await adminClient.rpc('pue_record_appliance_balance', { p_sale_id: attempt.sale_id, p_amount_minor: principal, p_method: 'paystack', p_reference: reference, p_receipt_path: null, p_note: 'Paystack online payment', p_key: `paystack:${reference}`, p_actor: null })
+        : await adminClient.rpc('pue_record_scheduled_appliance_payment', { p_sale_id: attempt.sale_id, p_instalment_ids: attempt.instalment_ids, p_method: 'paystack', p_reference: reference, p_receipt_path: null, p_note: 'Paystack online payment', p_key: `paystack:${reference}`, p_actor: null });
     if (rpcError) {
         if (rpcError.code !== 'P0002') throw rpcError;
         await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: String(rpcError.message) }).eq('reference', reference).neq('status', 'succeeded');

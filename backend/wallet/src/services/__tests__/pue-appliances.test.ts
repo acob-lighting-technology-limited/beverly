@@ -6,9 +6,15 @@ import {
     faultUpdateSchema, mapDbError, paymentSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
 } from '../pue-appliances.js';
 
-const ids = { applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
+const ids = { meterId: 'METER-1', termsVersion: 'pue-sale-v1', applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
 
 describe('sellSchema', () => {
+    it('requires the account meter and the current terms version', () => {
+        const input = { ...ids, saleType: 'full', totalMinor: 100 };
+        expect(sellSchema.safeParse({ ...input, meterId: null }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...input, termsVersion: undefined }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...input, termsVersion: 'obsolete' }).success).toBe(false);
+    });
     it('takes an instalment sale with a deposit', () => {
         expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 9_000_000, termMonths: 18, firstDueOn: '2027-01-01' })).toMatchObject({ depositMethod: 'cash', termMonths: 18 });
     });

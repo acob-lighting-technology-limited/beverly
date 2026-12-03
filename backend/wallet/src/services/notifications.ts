@@ -38,7 +38,8 @@ export type NotificationType =
     | 'meter_order_update'
     | 'meter_link_update'
     | 'remote_send_update'
-    | 'appliance_payment_due';
+    | 'appliance_payment_due'
+    | 'appliance_sale_update';
 
 export interface NotificationPayload {
     type: NotificationType;
@@ -117,6 +118,7 @@ export async function sendNotification(
     // customer's in-app notification no longer depends on a running worker.
     const inserted = await writeInAppForCustomer(customerId, payload);
     if (inserted === false) return;
+    if (payload.type === 'appliance_sale_update' && inserted === null) throw new Error('Appliance notice inbox recipient unavailable');
     try {
         await notificationsQueue.add('deliver', { customerId, payload, inAppWritten: true }, {
             jobId: `notification:${customerId}:${payload.type}:${Date.now()}`,
@@ -170,7 +172,7 @@ async function writeInAppForCustomer(customerId: string, payload: NotificationPa
 
 async function writeInApp(cu: CustomerRow, payload: NotificationPayload, prefs: PreferencesShape | null): Promise<boolean | null> {
     // Ownership decisions change access and are always recorded in the inbox.
-    if (payload.type !== 'meter_link_update' && !prefEnabled(prefs, 'in_app', payload.type)) return null;
+    if (!['meter_link_update', 'appliance_sale_update'].includes(payload.type) && !prefEnabled(prefs, 'in_app', payload.type)) return null;
     try {
         const row = {
             customer_id: cu.id,

@@ -469,15 +469,15 @@ const customer: FastifyPluginAsync = async (fastify) => {
         const meterIds = await activeApplianceMeterIds(customerId);
         if (!meterIds.length) return { sales: [] };
         const { data, error } = await adminClient.from('pue_appliance_sales')
-            .select('id,status,term_months,total_minor,deposit_minor,meter_id,pue_appliances(serial_number,pue_appliance_types(name)),pue_appliance_instalments(id,instalment_number,due_on,amount_minor,paid_minor,status)')
-            .eq('customer_id', customerId).in('status', history ? ['active', 'completed'] : ['active']).in('meter_id', meterIds)
-            .not('term_months', 'is', null).order('created_at', { ascending: false });
+            .select('id,status,sale_type,ended_at,term_months,total_minor,deposit_minor,meter_id,pue_appliance_payments(amount_minor),pue_appliances(serial_number,pue_appliance_types(name)),pue_appliance_instalments(id,instalment_number,due_on,amount_minor,paid_minor,status)')
+            .eq('customer_id', customerId).in('status', history ? ['active', 'completed', 'cancelled', 'repossessed'] : ['active']).in('meter_id', meterIds)
+            .or('sale_type.eq.full,term_months.not.is.null').order('created_at', { ascending: false });
         if (error) throw error;
         return reply.header('Cache-Control', 'no-store').send({ sales: data });
     });
     fastify.post('/appliance-payments/:id/checkout', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-        const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).min(1).max(24) }).parse(req.body);
+        const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24) }).parse(req.body);
         try {
             return await startAppliancePaystack(id, instalmentIds, null, req.actor!.customerId!);
         } catch (error) {
@@ -493,7 +493,7 @@ const customer: FastifyPluginAsync = async (fastify) => {
         if (!meterIds.length) return reply.code(404).send({ error: 'sale_not_found' });
         const { data, error } = await adminClient.from('pue_appliance_sales').select('id')
             .eq('id', id).eq('customer_id', customerId).in('meter_id', meterIds)
-            .in('status', ['active', 'completed']).not('term_months', 'is', null).maybeSingle();
+            .in('status', ['active', 'completed', 'cancelled', 'repossessed']).or('sale_type.eq.full,term_months.not.is.null').maybeSingle();
         if (error) throw error;
         if (!data) return reply.code(404).send({ error: 'sale_not_found' });
         const { payments } = await getApplianceSale(id);

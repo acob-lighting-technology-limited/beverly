@@ -21,8 +21,8 @@ import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
 import {
-    applianceStockSummary, createApplianceResource, createFault, createReceiptUpload, createRecoveryCase, endApplianceSale, getApplianceSale, importApplianceUnits, isApplianceResource, listApplianceResource,
-    listApplianceSales, listFaults, PueApplianceError, recordAppliancePayment, recordScheduledPayment, requestMeterAction, requireIdempotencyKey, searchCustomers,
+    applianceStockSummary, createApplianceResource, createFault, createReceiptUpload, createRecoveryCase, endApplianceSale, getApplianceSale, getApplianceLifecycle, importApplianceUnits, isApplianceResource, listApplianceResource,
+    listApplianceSales, listApplianceNoticeActivity, listFaults, PueApplianceError, recordAppliancePayment, recordScheduledPayment, requestMeterAction, requireIdempotencyKey, resumeApplianceSale, searchCustomers,
     sellAppliance, updateApplianceResource, updateFault, updateRecoveryCase,
 } from '../services/pue-appliances.js';
 
@@ -72,6 +72,10 @@ const route: FastifyPluginAsync = async (fastify) => {
         if (!isApplianceResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown appliance list.' });
         try { return { ok: true, ...(await listApplianceResource(resource, paging.parse(req.query))) }; } catch (error) { return fail(reply, error); }
     });
+    fastify.get('/appliance-units/:id/lifecycle', async (req, reply) => {
+        try { return { ok: true, unit: await getApplianceLifecycle((req.params as { id: string }).id) }; }
+        catch (error) { return fail(reply, error); }
+    });
     fastify.get('/appliance-stock-summary', async (_req, reply) => { try { return { ok: true, summary: await applianceStockSummary() }; } catch (error) { return fail(reply, error); } });
 
     fastify.post('/appliances/:resource', async (req, reply) => {
@@ -115,6 +119,10 @@ const route: FastifyPluginAsync = async (fastify) => {
         } catch (error) { return fail(reply, error); }
     });
 
+    fastify.get('/appliance-notice-activity', async (_req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try { return { ok: true, items: await listApplianceNoticeActivity() }; } catch (error) { return fail(reply, error); }
+    });
     fastify.get('/appliance-sales', async (req, reply) => { try { return { ok: true, ...(await listApplianceSales(paging.parse(req.query))) }; } catch (error) { return fail(reply, error); } });
     fastify.get('/appliance-sales/:id', async (req, reply) => { try { return { ok: true, sale: await getApplianceSale((req.params as { id: string }).id) }; } catch (error) { return fail(reply, error); } });
 
@@ -158,7 +166,7 @@ const route: FastifyPluginAsync = async (fastify) => {
         const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
-            const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).min(1).max(24) }).parse(req.body);
+            const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24) }).parse(req.body);
             const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId);
             await audit(req, 'pue.appliance_paystack.started', 'pue_appliance_sale', id, { reference: checkout.reference, amountMinor: checkout.amountMinor });
             return reply.code(201).send({ ok: true, checkout });
@@ -195,6 +203,17 @@ const route: FastifyPluginAsync = async (fastify) => {
         if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can request meter control.' });
         const { id } = req.params as { id: string };
         try { const item = await requestMeterAction(id, req.body, actor.userId); await audit(req, 'pue.appliance_meter_action.requested', 'pue_appliance_sale', id, { action: item.action, status: item.status }); return reply.code(202).send({ ok: true, item }); } catch (error) { return fail(reply, error); }
+    });
+
+    fastify.post('/appliance-sales/:id/resume', async (req, reply) => {
+        const actor = req.actor!;
+        if (!operatorOnly(actor.role, reply)) return undefined;
+        const { id } = req.params as { id: string };
+        try {
+            const sale = await resumeApplianceSale(id, req.body, actor.userId);
+            await audit(req, 'pue.appliance_sale.resumed', 'pue_appliance_sale', id);
+            return { ok: true, sale };
+        } catch (error) { return fail(reply, error); }
     });
 
     fastify.post('/appliance-sales/:id/end', async (req, reply) => {

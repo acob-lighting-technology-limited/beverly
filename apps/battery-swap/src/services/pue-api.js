@@ -100,7 +100,14 @@ function resourcePath(resource) {
   return resource.startsWith("appliance-") ? `/appliances/${resource.slice("appliance-".length)}` : `/registry/${resource}`;
 }
 
+export function formatPueDate(value) {
+  return value ? new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "Africa/Lagos" }).format(new Date(value)) : "—";
+}
+
 export const pueApi = {
+  async getApplianceLifecycle(id) {
+    return (await request("GET", `/appliance-units/${id}/lifecycle`)).unit;
+  },
   async getAppliancePaymentSettings() {
     return (await request("GET", "/appliance-payment-settings")).settings;
   },
@@ -139,6 +146,9 @@ export const pueApi = {
   async searchCustomers(q) {
     return (await request("GET", `/appliance-customers${query({ q })}`)).items ?? [];
   },
+  async listApplianceNoticeActivity() {
+    return (await request("GET", "/appliance-notice-activity")).items ?? [];
+  },
   async listApplianceSales(params) {
     const data = await request("GET", `/appliance-sales${query(params)}`);
     return { items: data.items ?? [], total: data.total ?? 0 };
@@ -176,6 +186,9 @@ export const pueApi = {
   },
   async requestMeterAction(id, body) {
     return (await request("POST", `/appliance-sales/${id}/meter-actions`, body)).item;
+  },
+  async resumeApplianceSale(id, body) {
+    return (await request("POST", `/appliance-sales/${id}/resume`, body)).sale;
   },
   async endApplianceSale(id, body) {
     return (await request("POST", `/appliance-sales/${id}/end`, body)).sale;
