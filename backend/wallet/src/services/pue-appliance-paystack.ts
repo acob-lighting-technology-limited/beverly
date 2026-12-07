@@ -5,13 +5,24 @@ import { logAction } from './audit.js';
 import { mapDbError, PueApplianceError } from './pue-appliances.js';
 
 export const PUE_APPLIANCE_REFERENCE_PREFIX = 'pue-appliance-';
+/**
+ * Paystack requires an email address. With none on record, the customer's phone number stands in, on a
+ * Beverly-owned subdomain so no third party can receive the receipt.
+ */
+export function paystackEmail(emails: (string | null | undefined)[], phones: (string | null | undefined)[]) {
+    const email = emails.find(Boolean);
+    if (email) return email;
+    const digits = phones.map((phone) => (phone ?? '').replace(/\D/g, '')).find((value) => value.length >= 8 && value.length <= 15);
+    return digits ? `${digits}@phone.beverly.acoblighting.com` : env.PUE_PAYSTACK_FALLBACK_EMAIL;
+}
+
 type ApplyResult = { status: 'ignored' | 'fulfilled' | 'already_fulfilled' | 'blocked' | 'failed'; reason?: string };
 
 const referenceFor = (saleId: string, attempt: number) => `${PUE_APPLIANCE_REFERENCE_PREFIX}${saleId.replace(/-/g, '')}-${attempt}`;
 
-export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string, channel?: AssistedPaystackChannel) {
+export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string, channel?: AssistedPaystackChannel, enteredEmail?: string) {
     if (!env.PAYSTACK_PAYMENTS_ENABLED || !env.PAYSTACK_SECRET_KEY) throw new PueApplianceError('online_payments_disabled', 'Online payments are not enabled for this deployment.', 503);
-    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,term_months,total_minor,customers(email),pue_appliance_payments(amount_minor)').eq('id', saleId);
+    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,term_months,total_minor,contact_email,contact_phone,customers(email,phone),pue_appliance_payments(amount_minor)').eq('id', saleId);
     if (customerId) query.eq('customer_id', customerId);
     const { data: sale, error } = await query.maybeSingle();
     if (error) throw mapDbError(error); if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
@@ -44,8 +55,14 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
     if (attempts?.some((attempt) => attempt.status === 'initialized' || attempt.status === 'needs_review')) {
         throw new PueApplianceError('checkout_pending', 'Use Check payment to resume your previous checkout or find its support reference.', 409);
     }
-    const email = (sale.customers as unknown as { email?: string | null } | null)?.email || env.PUE_PAYSTACK_FALLBACK_EMAIL;
-    if (!email) throw new PueApplianceError('customer_email_needed', 'Paystack needs an email on the customer account.', 422);
+    const customer = sale.customers as unknown as { email?: string | null; phone?: string | null } | null;
+    // An address typed at the desk is kept on the sale. The customer's sign-in email is never changed here.
+    if (enteredEmail && !customer?.email && enteredEmail !== sale.contact_email) {
+        const { error: contactError } = await adminClient.from('pue_appliance_sales').update({ contact_email: enteredEmail }).eq('id', saleId);
+        if (contactError) throw mapDbError(contactError);
+    }
+    const email = paystackEmail([customer?.email, enteredEmail, sale.contact_email], [customer?.phone, sale.contact_phone]);
+    if (!email) throw new PueApplianceError('customer_email_needed', 'Add an email or phone number for this customer before using Paystack.', 422);
     const reference = referenceFor(saleId, (attempts?.length ?? 0) + 1);
     const { error: insertError } = await adminClient.from('pue_appliance_paystack_attempts').insert({ reference, sale_id: saleId, instalment_ids: instalmentIds, amount_minor: amountMinor, created_by: actorId });
     if (insertError) throw mapDbError(insertError);

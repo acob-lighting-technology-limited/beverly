@@ -28,7 +28,7 @@ export async function parsePueImport(file, resource) {
     status: row.status || "active",
   }));
   if (resource === "appliance-units") return raw.map((row) => ({
-    typeId: row.type_id, serialNumber: row.serial_number, siteId: row.site_id || null,
+    typeId: row.type_id, serialNumber: row.serial_number, stationId: row.station_id || null,
     status: row.status || "in_stock", notes: row.notes || null,
   }));
   throw new Error("Imports are available for riders and appliance units only.");
@@ -37,5 +37,5 @@ export async function parsePueImport(file, resource) {
 export function importTemplate(resource) {
   return resource === "riders"
     ? "full_name,phone,email,address,site_id,beverly_customer_id,status,notes\n"
-    : "type_id,serial_number,site_id,status,notes\n";
+    : "type_id,serial_number,station_id,status,notes\n";
 }

@@ -146,13 +146,13 @@ RESOURCES["appliance-units"] = {
     { key: "serial_number", label: "Serial number" },
     { key: "type_id", label: "Appliance", lookup: "appliance-types" },
     { key: "status", label: "Status", badge: true },
-    { key: "site_id", label: "Stocked at", lookup: "sites" }
+    { key: "station_id", label: "Stocked at", lookup: "beverly-stations" }
   ],
   fields: [
     { key: "typeId", row: "type_id", label: "Appliance", type: "select", lookup: "appliance-types", required: true },
     { key: "serialNumber", row: "serial_number", label: "Serial number", type: "text", required: true },
     { key: "status", row: "status", label: "Status", type: "select", options: [["in_stock", "In stock"], ["faulty", "Faulty"], ["retired", "Retired"]], default: "in_stock", help: "Sold is set by recording a sale." },
-    { key: "siteId", row: "site_id", label: "Stocked at", type: "select", lookup: "sites" },
+    { key: "stationId", row: "station_id", label: "Stocked at", type: "select", lookup: "beverly-stations", help: "A unit can only be sold to a customer at this station. Change it when the stock moves." },
     { key: "notes", row: "notes", label: "Notes", type: "text" }
   ]
 };
@@ -165,6 +165,7 @@ export function recordLabel(resource, record) {
   switch (resource) {
     case "sites": return record.community ? `${record.name} (${record.community}, ${record.state})` : `${record.name} (${record.state})`;
     case "swap-stations": return record.name;
+    case "beverly-stations": return record.name && record.name !== record.stationId ? `${record.stationId} · ${record.name}` : record.stationId;
     case "bikes": return record.serial_number;
     case "batteries": return record.battery_number;
     case "riders": return `${record.full_name} (${record.phone})`;

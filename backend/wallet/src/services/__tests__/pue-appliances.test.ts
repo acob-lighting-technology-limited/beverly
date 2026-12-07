@@ -6,7 +6,7 @@ import {
     faultUpdateSchema, mapDbError, paymentSchema, recoveryUpdateSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
 } from '../pue-appliances.js';
 
-const ids = { meterId: 'METER-1', termsVersion: 'pue-sale-v1', applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
+const ids = { meterId: 'METER-1', termsVersion: 'pue-sale-v2', applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
 
 describe('recovery case updates', () => {
     it('requires evidence for a promised payment, scheduled visit, or resolution', () => {
@@ -29,10 +29,13 @@ describe('sellSchema', () => {
     it('takes an instalment sale with a deposit', () => {
         expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 9_000_000, termMonths: 18, firstDueOn: '2027-01-01' })).toMatchObject({ depositMethod: 'cash', termMonths: 18 });
     });
-    it('requires a supported fixed term and exactly ten percent down', () => {
-        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_800, termMonths: 18, firstDueOn: '2027-01-01' })).not.toThrow();
-        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_000, termMonths: 18, firstDueOn: '2027-01-01' })).toThrow();
-        expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_800, termMonths: 12, firstDueOn: '2027-01-01' })).toThrow();
+    it('requires a supported term and an entered deposit between zero and the price', () => {
+        const plan = { ...ids, saleType: 'instalment', totalMinor: 18_000, termMonths: 18, firstDueOn: '2027-01-01' };
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 1_000 }).success).toBe(true);
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 7_500 }).success).toBe(true);
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 0 }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 18_000 }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 1_800, termMonths: 12 }).success).toBe(false);
     });
     it('refuses a deposit above the price', () => {
         expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 100, depositMinor: 101 })).toThrow();

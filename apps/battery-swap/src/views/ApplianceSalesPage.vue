@@ -13,7 +13,7 @@
     </header>
 
     <div class="reg-tools sales-filters">
-      <input v-model="accountSearch" type="search" class="reg-input" :aria-label="repayments ? 'Search repayment accounts' : 'Search appliance sales'" placeholder="Customer, phone, meter or serial number" maxlength="80" :data-testid="repayments ? 'repayment-search' : 'asale-search'" />
+      <input v-model="accountSearch" type="search" class="reg-input" :aria-label="repayments ? 'Search repayment accounts' : 'Search appliance sales'" placeholder="Customer, phone, meter, station or serial number" maxlength="80" :data-testid="repayments ? 'repayment-search' : 'asale-search'" />
       <label class="reg-search">
         <span class="reg-sr">Filter by status</span>
         <select v-model="statusFilter" class="reg-input" :disabled="overdueOnly" data-testid="asale-filter" @change="page = 1; reload()">
@@ -64,7 +64,7 @@
             <tr v-for="sale in store.sales.items" :key="sale.id" :data-testid="'asale-row-' + sale.id">
               <td class="sale-cell--customer">
                 <strong>{{ sale.customers?.full_name ?? 'Customer unavailable' }}</strong>
-                <small v-if="sale.customers?.phone || sale.meter_id" class="sale-secondary">{{ [sale.customers?.phone, sale.meter_id ? 'Meter ' + sale.meter_id : ''].filter(Boolean).join(' · ') }}</small>
+                <small v-if="sale.customers?.phone || sale.meter_id || sale.station_id" class="sale-secondary">{{ [sale.customers?.phone, sale.meter_id ? 'Meter ' + sale.meter_id : '', sale.station_id ? 'Station ' + sale.station_id : ''].filter(Boolean).join(' · ') }}</small>
               </td>
               <td class="sale-cell--appliance">
                 <span>{{ sale.pue_appliances?.pue_appliance_types?.name ?? 'Appliance unavailable' }}</span>
@@ -150,7 +150,7 @@
           <li v-for="item in recoveryList" :key="item.id">
             <strong>{{ item.pue_appliance_sales?.customers?.full_name ?? 'Customer unavailable' }}</strong>
             <p>{{ item.pue_appliance_sales?.pue_appliances?.serial_number ?? '—' }} · {{ recoveryLabels[item.status] }}</p>
-            <p>{{ item.reason }}</p>
+            <p>{{ recoveryReason(item.reason) }}</p>
             <p v-if="item.promised_on || item.visit_on" class="reg-help">
               <span v-if="item.promised_on">Payment promised {{ formatPueDate(item.promised_on) }}. </span>
               <span v-if="item.visit_on">Visit scheduled {{ formatPueDate(item.visit_on) }}.</span>
@@ -197,14 +197,14 @@
               <li v-for="c in store.customers" :key="c.id">
                 <button type="button" class="app-pick-item" :disabled="c.status !== 'active'" :data-testid="`asale-customer-${c.id}`" @click="pickCustomer(c)">
                   <strong>{{ c.full_name ?? 'Unnamed customer' }}</strong>
-                  <span>{{ c.phone ?? 'No phone' }}{{ c.status !== 'active' ? ` · ${c.status}` : '' }}</span>
+                  <span>{{ c.phone ?? 'No phone' }}{{ c.station_id ? ` · Station ${c.station_id}` : '' }}{{ c.status !== 'active' ? ` · ${c.status}` : '' }}</span>
                   <small>{{ c.meters.join(', ') }}</small>
                 </button>
               </li>
             </ul>
             <p v-else-if="customerQuery.trim().length >= 2 && !store.customers.length && !sell.customer && !store.customersError" class="reg-help">No active customer with a matching account meter. Search by meter number or check Management → Accounts.</p>
             <p v-if="sell.customer" class="app-chosen" data-testid="asale-customer-chosen">
-              <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
+              <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<template v-if="sell.customer.email"> · {{ sell.customer.email }}</template><br />Station: {{ sell.customer.station_id ?? 'Not set on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
               <button type="button" class="swap-link" @click="clearCustomer">Change</button>
             </p>
           </div>
@@ -229,7 +229,7 @@
               <option value="">Choose…</option>
               <option v-for="u in unitChoices" :key="u.id" :value="u.id">{{ u.label }}</option>
             </select>
-            <p v-if="!unitChoices.length" class="reg-help">No units are in stock. Register units under Appliance units.</p>
+            <p v-if="!unitChoices.length" class="reg-help" data-testid="asale-no-stock">No units are stocked at station {{ sell.customer?.station_id ?? 'for this customer' }}. Under Appliance units, set or move a unit's “Stocked at” station.</p>
           </div>
 
           <div class="reg-field">
@@ -247,25 +247,29 @@
             <input v-model="sell.paidInFull" type="checkbox" data-testid="asale-deposit" />
             Full payment already received · {{ nairaFromMinor(minorFromNaira(sell.total) ?? 0) }}
           </label>
-          <p v-else class="reg-help">Initial deposit (10%) · {{ nairaFromMinor(Math.round((minorFromNaira(sell.total) ?? 0) / 10)) }}</p>
+          <div v-else class="reg-field">
+            <label class="reg-label" for="asale-deposit-amount">Deposit (₦) <span class="reg-req" aria-hidden="true">*</span></label>
+            <input id="asale-deposit-amount" v-model="sell.deposit" class="reg-input" inputmode="decimal" autocomplete="off" aria-describedby="asale-deposit-help" data-testid="asale-deposit-amount" />
+            <p id="asale-deposit-help" class="reg-help">The deposit is paid today and counts as month 1 of the plan.</p>
+          </div>
         </div>
 
         <div v-else>
           <div class="app-plan app-review" data-testid="asale-review-summary">
             <strong>{{ sell.customer?.full_name ?? 'Customer' }}</strong>
             <span>{{ selectedUnitLabel }} · {{ nairaFromMinor(minorFromNaira(sell.total)) }}</span>
-            <small>{{ sell.saleType === 'instalment' ? `10% deposit: ${nairaFromMinor(Math.round((minorFromNaira(sell.total) ?? 0) / 10))}` : `Paid now: ${nairaFromMinor(sell.paidInFull ? minorFromNaira(sell.total) ?? 0 : 0)}` }}{{ sell.meterId ? ` · Meter ${sell.meterId}` : '' }}</small>
+            <small>{{ sell.saleType === 'instalment' ? `Deposit (month 1): ${nairaFromMinor(minorFromNaira(sell.deposit) ?? 0)}` : `Paid now: ${nairaFromMinor(sell.paidInFull ? minorFromNaira(sell.total) ?? 0 : 0)}` }}{{ sell.meterId ? ` · Meter ${sell.meterId}` : '' }}{{ sell.customer?.station_id ? ` · Station ${sell.customer.station_id}` : '' }}</small>
           </div>
           <template v-if="sell.saleType === 'instalment'">
             <div class="reg-field"><label class="reg-label" for="asale-term">Payment term</label><select id="asale-term" v-model.number="sell.termMonths" class="reg-input" data-testid="asale-term"><option :value="13">13 months</option><option :value="18">18 months</option><option :value="24">24 months</option></select></div>
-            <div class="reg-field"><label class="reg-label" for="asale-first-due">First repayment date</label><input id="asale-first-due" v-model="sell.firstDueOn" type="date" class="reg-input" data-testid="asale-first-due" /></div>
-            <div class="app-plan" data-testid="asale-plan-preview"><strong>{{ sell.termMonths }} fixed repayments</strong><span>{{ nairaFromMinor(planPreview.monthlyMinor) }} per month</span><small>Final month: {{ nairaFromMinor(planPreview.finalMinor) }} · Remaining after deposit: {{ nairaFromMinor(planPreview.remainingMinor) }}</small></div>
+            <div class="reg-field"><label class="reg-label" for="asale-first-due">Month 2 repayment date</label><input id="asale-first-due" v-model="sell.firstDueOn" type="date" class="reg-input" data-testid="asale-first-due" /></div>
+            <div class="app-plan" data-testid="asale-plan-preview"><strong>{{ sell.termMonths }} months: deposit, then {{ sell.termMonths - 1 }} repayments</strong><span>{{ nairaFromMinor(planPreview.monthlyMinor) }} per month</span><small>Final month: {{ nairaFromMinor(planPreview.finalMinor) }} · Remaining after deposit: {{ nairaFromMinor(planPreview.remainingMinor) }}</small></div>
             <div class="reg-field"><label class="reg-label" for="asale-overdue-action">If a payment becomes overdue</label><select id="asale-overdue-action" v-model="sell.overdueAction" class="reg-input" data-testid="asale-overdue-action"><option value="manual">Manual review</option><option value="notify">Notify and open recovery review</option><option value="disconnect" :disabled="!sell.meterId || !isSuperAdmin">Request meter disconnect after grace period</option></select><p class="reg-help">Only a super admin can enable disconnect requests. Automation never claims the meter changed without provider confirmation.</p></div>
             <div class="reg-field"><label class="reg-label" for="asale-grace">Grace period (days)</label><input id="asale-grace" v-model.number="sell.graceDays" type="number" min="0" max="60" class="reg-input" data-testid="asale-grace" /></div>
           </template>
           <fieldset class="app-sale-terms">
             <legend class="reg-label">Sale and payment terms</legend>
-            <p id="asale-terms-copy" class="reg-help">The total shown is the agreed price. Full payment settles the outstanding balance in one payment. For instalments, the 10% deposit is taken first and the remaining balance is due on the scheduled dates. Paying early does not change the agreed price.</p>
+            <p id="asale-terms-copy" class="reg-help">The total shown is the agreed price. Full payment settles the outstanding balance in one payment. For instalments, the deposit is paid today as month 1 and the remaining balance is due on the scheduled dates for the later months. Paying early does not change the agreed price.</p>
             <label class="sales-overdue"><input v-model="sell.termsAccepted" type="checkbox" required aria-describedby="asale-terms-copy" data-testid="asale-terms-accept" /> I confirm the customer agrees to the sale and payment terms shown.</label>
           </fieldset>
           <div v-if="sell.saleType === 'instalment' || sell.paidInFull" class="reg-field">
@@ -330,6 +334,11 @@
           <input id="apay-ref" v-model="pay.reference" class="reg-input" autocomplete="off" placeholder="Transfer or receipt number" data-testid="apay-ref" />
         </div>
         </template>
+        <div v-if="!pay.checkout && !pay.accountEmail" class="reg-field">
+          <label class="reg-label" for="apay-email">Customer email for Paystack (optional)</label>
+          <input id="apay-email" v-model.trim="pay.email" type="email" autocomplete="off" maxlength="254" class="reg-input" aria-describedby="apay-email-help" data-testid="apay-email" />
+          <p id="apay-email-help" class="reg-help">{{ pay.phone ? `Left blank, Paystack is started with the phone number ${pay.phone}.` : 'No phone number is on record, so enter an email.' }}</p>
+        </div>
         <div v-if="!pay.checkout" class="reg-field">
           <label class="reg-label" for="apay-channel">Paystack channel</label>
           <select id="apay-channel" v-model="pay.channel" class="reg-input" data-testid="apay-channel">
@@ -376,7 +385,20 @@
             <span>{{ nairaFromMinor(detail.paidMinor) }} received · {{ formatPueDate(detail.ended_at) }}</span>
           </section>
           <div v-show="detailSection === 'Overview'">
-          <section class="app-customer-bio" data-testid="asale-customer-bio"><h3 class="live-sub">Customer account</h3><dl><div><dt>Name</dt><dd>{{ detail.customers?.full_name ?? '—' }}</dd></div><div><dt>Phone</dt><dd>{{ detail.customers?.phone ?? '—' }}</dd></div><div><dt>Email</dt><dd>{{ detail.customers?.email ?? '—' }}</dd></div><div><dt>Meter</dt><dd>{{ detail.meter_id ?? '—' }}</dd></div><div><dt>All account meters</dt><dd>{{ detail.accountMeters?.join(', ') || '—' }}</dd></div><div><dt>Account status</dt><dd>{{ detail.customers?.status ?? '—' }}</dd></div></dl></section>
+          <section class="app-customer-bio" data-testid="asale-customer-bio"><h3 class="live-sub">Customer account</h3><dl><div><dt>Name</dt><dd>{{ detail.customers?.full_name ?? '—' }}</dd></div><div><dt>Phone</dt><dd>{{ detail.customers?.phone || detail.contact_phone || '—' }}</dd></div><div><dt>Email</dt><dd data-testid="asale-email">{{ detail.customers?.email || detail.contact_email || '—' }}</dd></div><div><dt>Station ID</dt><dd>{{ detail.station_id ?? '—' }}</dd></div><div><dt>Meter</dt><dd>{{ detail.meter_id ?? '—' }}</dd></div><div><dt>All account meters</dt><dd>{{ detail.accountMeters?.join(', ') || '—' }}</dd></div><div><dt>Account status</dt><dd>{{ detail.customers?.status ?? '—' }}</dd></div></dl>
+          <template v-if="canEdit && !detail.customers?.email">
+            <button v-if="!emailEdit.open" type="button" class="reg-btn" data-testid="asale-email-edit" @click="editEmail">{{ detail.contact_email ? 'Edit email' : 'Add email' }}</button>
+            <div v-else class="reg-field">
+              <label class="reg-label" for="asale-email-input">Contact email for this sale</label>
+              <input id="asale-email-input" v-model.trim="emailEdit.value" type="email" autocomplete="off" maxlength="254" class="reg-input" data-testid="asale-email-input" />
+              <p class="reg-help">Used for payments on this sale. The customer's sign-in email is not changed.</p>
+              <div class="reg-dialog-actions">
+                <button type="button" class="reg-btn" :disabled="saving" data-testid="asale-email-cancel" @click="emailEdit.open = false">Cancel</button>
+                <button type="button" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="asale-email-save" @click="saveEmail">Save email</button>
+              </div>
+            </div>
+          </template>
+          </section>
           <dl class="live-metrics">
             <div><dt>Price</dt><dd>{{ nairaFromMinor(detail.total_minor) }}</dd></div>
             <div><dt>Paid</dt><dd>{{ nairaFromMinor(detail.paidMinor) }}</dd></div>
@@ -414,7 +436,7 @@
             </details>
             <h3 class="live-sub">Repayment schedule</h3>
             <p v-if="detail.term_months" class="reg-help">{{ detail.term_months }} months · {{ nairaFromMinor(detail.deposit_minor) }} deposit · {{ sortedInstalments(detail).filter((item) => item.status === 'paid').length }} months paid<span v-if="detail.status === 'active'"> · {{ nairaFromMinor(overdueBalance(detail)) }} overdue</span></p>
-            <div class="app-schedule" data-testid="asale-schedule"><div v-for="item in sortedInstalments(detail)" :key="item.id" :class="['app-schedule-row', item.status, { overdue: isOverdue(item) }]"><span>Month {{ item.instalment_number }}</span><span>{{ formatPueDate(item.due_on) }}</span><strong>{{ nairaFromMinor(item.amount_minor) }}</strong><span>{{ item.status === 'paid' ? 'Paid' : isOverdue(item) ? 'Overdue' : 'Upcoming' }}</span></div></div>
+            <div class="app-schedule" data-testid="asale-schedule"><div v-for="item in sortedInstalments(detail)" :key="item.id" :class="['app-schedule-row', item.status, { overdue: isOverdue(item) }]"><span>Month {{ item.instalment_number }}<template v-if="isDepositMonth(detail, item)"> · Deposit</template></span><span>{{ formatPueDate(item.due_on) }}</span><strong>{{ nairaFromMinor(item.amount_minor) }}</strong><span>{{ item.status === 'paid' ? 'Paid' : isOverdue(item) ? 'Overdue' : 'Upcoming' }}</span></div></div>
           </template>
 
           </div>
@@ -436,7 +458,7 @@
           <ul v-if="detail.pue_appliance_recovery_cases?.length" class="swap-receipt">
             <li v-for="item in detail.pue_appliance_recovery_cases" :key="item.id">
               <strong>{{ recoveryLabels[item.status] }}</strong> · {{ item.case_type }}
-              <p>{{ item.reason }}</p>
+              <p>{{ recoveryReason(item.reason) }}</p>
               <p v-if="item.promised_on">Payment promised {{ formatPueDate(item.promised_on) }}</p>
               <p v-if="item.visit_on">Visit scheduled {{ formatPueDate(item.visit_on) }}</p>
               <p v-if="item.resolution">{{ item.resolution }}</p>
@@ -528,7 +550,7 @@ const toast = ref("");
 const customerQuery = ref("");
 const detail = ref(null);
 const detailError = ref("");
-const sell = reactive({ termsAccepted: false, customer: null, meterId: "", contactPhone: "", applianceId: "", saleType: "instalment", total: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
+const sell = reactive({ termsAccepted: false, customer: null, meterId: "", contactPhone: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
 const pay = reactive({ id: "", balanceMinor: 0, instalments: [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: "", checkout: null });
 const end = reactive({ id: "", outcome: "repossessed", reason: "" });
 const recovery = reactive({ caseType: "overdue", reason: "" });
@@ -536,17 +558,33 @@ const meterAction = reactive({ action: "disconnect", reason: "" });
 let toastTimer = null;
 let searchTimer = null;
 
+const sameStation = (a, b) => Boolean(a && b) && a.trim().toUpperCase() === b.trim().toUpperCase();
 const unitChoices = computed(() =>
-  (registry.options["appliance-units"] ?? []).filter((u) => u.status === "in_stock").map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) }))
+  (registry.options["appliance-units"] ?? []).filter((u) => u.status === "in_stock" && sameStation(u.station_id, sell.customer?.station_id)).map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) }))
 );
 const selectedUnitLabel = computed(() => unitChoices.value.find((u) => u.id === sell.applianceId)?.label ?? "Appliance unit");
 const planPreview = computed(() => {
   const total = minorFromNaira(sell.total) ?? 0;
-  const deposit = Math.round(total * 0.1);
-  const remaining = Math.max(0, total - deposit);
-  const monthly = sell.termMonths ? Math.floor(remaining / sell.termMonths) : 0;
-  return { remainingMinor: remaining, monthlyMinor: monthly, finalMinor: sell.termMonths ? remaining - monthly * (sell.termMonths - 1) : 0 };
+  const remaining = Math.max(0, total - (minorFromNaira(sell.deposit) ?? 0));
+  const months = sell.termMonths - 1; // month 1 is the deposit
+  const monthly = Math.floor(remaining / months);
+  return { remainingMinor: remaining, monthlyMinor: monthly, finalMinor: remaining - monthly * (months - 1) };
 });
+const depositProblem = () => {
+  if (sell.saleType !== "instalment") return "";
+  const deposit = minorFromNaira(sell.deposit);
+  return deposit > 0 && deposit < (minorFromNaira(sell.total) ?? 0) ? "" : "Enter a deposit above zero and below the price.";
+};
+const recoveryReason = (reason) => (reason?.startsWith("instalment:") ? "Repayment month overdue (opened automatically)." : reason);
+/** Plans made before the deposit became month 1 have a month 1 that is a normal repayment. */
+const isDepositMonth = (sale, item) => item.instalment_number === 1 && sale.pue_appliance_instalments.length === sale.term_months
+  && sale.payments?.some((payment) => payment.reference === "deposit" && payment.pue_appliance_payment_allocations?.some((row) => row.instalment_id === item.id));
+/** Same day next month in Lagos, clamped to that month's length. */
+function nextMonthDate() {
+  const [year, month, day] = new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Lagos" }).format(new Date()).split("-").map(Number);
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(day, last))).toISOString().slice(0, 10);
+}
 const selectedPaymentMinor = computed(() => pay.instalments.filter((item) => pay.instalmentIds.includes(item.id)).reduce((sum, item) => sum + Number(item.amount_minor) - Number(item.paid_minor), 0));
 
 const reload = () => store.loadSales({ page: page.value, status: overdueOnly.value ? "" : statusFilter.value, typeId: typeFilter.value, overdue: overdueOnly.value, scheduled: props.repayments, q: accountSearch.value.trim() });
@@ -566,8 +604,7 @@ function close() { mode.value = null; }
 async function openSell() {
   sellStep.value = 1;
   sell.contactPhone = "";
-  const nextMonth = new Date(); nextMonth.setMonth(nextMonth.getMonth() + 1);
-  Object.assign(sell, { termsAccepted: false, contactPhone: "", customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: nextMonth.toISOString().slice(0, 10), overdueAction: "manual", graceDays: 5 });
+  Object.assign(sell, { termsAccepted: false, contactPhone: "", customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: nextMonthDate(), overdueAction: "manual", graceDays: 5 });
   customerQuery.value = "";
   store.customers = [];
   problems.value = [];
@@ -584,6 +621,7 @@ function validateSellStep(step) {
   if (step === 2) {
     if (!sell.applianceId) problems.value.push("Choose an appliance unit.");
     if (total === null || total <= 0) problems.value.push("Enter the price in naira.");
+    else if (depositProblem()) problems.value.push(depositProblem());
     return problems.value.length === 0;
   }
   return true;
@@ -610,6 +648,7 @@ function onCustomerSearch() {
 }
 function pickCustomer(customer) {
   sell.customer = customer;
+  sell.applianceId = "";
   sell.contactPhone = "";
   sell.meterId = customer.meters.length === 1 ? customer.meters[0] : "";
 }
@@ -625,18 +664,19 @@ async function submitSell() {
   if (saving.value) return;
   problems.value = [];
   const total = minorFromNaira(sell.total);
-  const deposit = sell.saleType === "instalment" ? Math.round((total ?? 0) / 10) : (sell.paidInFull ? total ?? 0 : 0);
+  const deposit = sell.saleType === "instalment" ? minorFromNaira(sell.deposit) : (sell.paidInFull ? total ?? 0 : 0);
   if (!sell.customer || !sell.meterId) problems.value.push("Choose a Beverly customer and an account meter.");
   if (!sell.termsAccepted) problems.value.push("Confirm the customer agrees to the sale and payment terms.");
   if (!sell.applianceId) problems.value.push("Choose an appliance unit.");
   if (total === null || total <= 0) problems.value.push("Enter the price in naira.");
-  if (sell.saleType === "instalment" && !sell.firstDueOn) problems.value.push("Choose the first repayment date.");
+  if (depositProblem()) problems.value.push(depositProblem());
+  if (sell.saleType === "instalment" && !sell.firstDueOn) problems.value.push("Choose the month 2 repayment date.");
   if (sell.overdueAction === "disconnect" && !sell.meterId) problems.value.push("Link a customer meter before choosing automated disconnect requests.");
   if (problems.value.length) return;
   saving.value = true;
   try {
     const sale = await store.sell({
-      applianceId: sell.applianceId, customerId: sell.customer.id, meterId: sell.meterId, saleType: sell.saleType, termsVersion: "pue-sale-v1",
+      applianceId: sell.applianceId, customerId: sell.customer.id, meterId: sell.meterId, saleType: sell.saleType, termsVersion: "pue-sale-v2",
       contactPhone: sell.contactPhone || null,
       totalMinor: total, depositMinor: deposit, depositMethod: sell.depositMethod,
       termMonths: sell.saleType === "instalment" ? sell.termMonths : null, firstDueOn: sell.saleType === "instalment" ? sell.firstDueOn : null,
@@ -657,7 +697,7 @@ async function openPay(sale) {
   let full;
   try { full = await store.getSale(sale.id); }
   catch (failure) { flash(failure.message); return; }
-  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null });
+  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null, email: full.contact_email ?? "", accountEmail: full.customers?.email ?? "", phone: full.customers?.phone || full.contact_phone || "" });
   problems.value = [];
   mode.value = "pay";
   Object.assign(pay, { scheduled: Boolean(full.term_months), balanceSelected: false, manualEnabled: null });
@@ -693,8 +733,9 @@ async function startPaystack() {
   if (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected) {
     problems.value = [pay.scheduled ? "Select at least one repayment month." : "Select the outstanding balance."]; return;
   }
+  if (!pay.accountEmail && pay.email && !EMAIL_PATTERN.test(pay.email)) { problems.value = ["Enter a valid email address."]; return; }
   saving.value = true;
-  try { pay.checkout = await store.startPaystack(pay.id, pay.instalmentIds, pay.channel || undefined); }
+  try { pay.checkout = await store.startPaystack(pay.id, pay.instalmentIds, pay.channel || undefined, pay.accountEmail ? undefined : pay.email || undefined); }
   catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
 }
 async function verifyPaystack() {
@@ -735,6 +776,20 @@ async function verifyPaystack() {
   catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
 }
 
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const emailEdit = reactive({ open: false, value: "" });
+function editEmail() { problems.value = []; Object.assign(emailEdit, { open: true, value: detail.value.contact_email ?? "" }); }
+async function saveEmail() {
+  problems.value = [];
+  if (emailEdit.value && !EMAIL_PATTERN.test(emailEdit.value)) { problems.value = ["Enter a valid email address."]; return; }
+  saving.value = true;
+  try {
+    detail.value = await store.updateSaleContact(detail.value.id, { contactEmail: emailEdit.value || null });
+    emailEdit.open = false;
+    flash("Email saved.");
+  } catch (failure) { problems.value = [failure.message]; }
+  finally { saving.value = false; }
+}
 const detailSection = ref("Overview");
 const legacyEvidence = ref("");
 const legacyMonths = ref("");
@@ -823,6 +878,7 @@ async function openDetail(id, section = "Overview") {
   legacyMonths.value = "";
   legacyTerm.value = null;
   detailSection.value = section;
+  emailEdit.open = false;
   recoveryDraft.id = "";
   resumeReason.value = "";
   detail.value = null;
@@ -917,7 +973,7 @@ async function submitMeterAction() {
   catch (failure) { problems.value = [failure.message]; } finally { saving.value = false; }
 }
 
-watch(() => [sell.saleType, sell.termMonths, sell.firstDueOn, sell.overdueAction, sell.graceDays], () => { sell.termsAccepted = false; });
+watch(() => [sell.total, sell.deposit, sell.saleType, sell.termMonths, sell.firstDueOn, sell.overdueAction, sell.graceDays], () => { sell.termsAccepted = false; });
 
 const salesBusy = computed(() => store.salesLoading || store.salesRequest === 0);
 const saleColumns = [

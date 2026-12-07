@@ -2,13 +2,21 @@ import { adminClient } from '../db/supabase.js';
 import { sendNotification } from './notifications.js';
 
 /** Daily, idempotent arrears sweep. It creates workflow records, never claims a relay changed. */
-export async function processApplianceOverdues(today = new Date().toISOString().slice(0, 10)) {
-    const { data, error } = await adminClient.from('pue_appliance_instalments')
+export async function processApplianceOverdues(today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos' }).format(new Date())) {
+    // Read every overdue month, a page at a time, so none is skipped once there are more than one page.
+    const page = (from: number) => adminClient.from('pue_appliance_instalments')
         .select('id,sale_id,instalment_number,due_on,amount_minor,pue_appliance_sales!inner(customer_id,meter_id,overdue_action,grace_days,status)')
-        .eq('status', 'scheduled').lt('due_on', today).eq('pue_appliance_sales.status', 'active').limit(500);
-    if (error) throw error;
+        .eq('status', 'scheduled').lt('due_on', today).eq('pue_appliance_sales.status', 'active')
+        .order('due_on').order('id').range(from, from + 499);
+    const data: NonNullable<Awaited<ReturnType<typeof page>>['data']> = [];
+    for (let from = 0; ; from += 500) {
+        const { data: rows, error } = await page(from);
+        if (error) throw error;
+        data.push(...(rows ?? []));
+        if ((rows?.length ?? 0) < 500) break;
+    }
     let cases = 0; let meterRequests = 0;
-    for (const row of data ?? []) {
+    for (const row of data) {
         const sale = row.pue_appliance_sales as unknown as { customer_id: string; meter_id: string | null; overdue_action: string; grace_days: number };
         const key = `instalment:${row.id}`;
         const { data: existing } = await adminClient.from('pue_appliance_recovery_cases').select('id').eq('sale_id', row.sale_id).eq('reason', key).maybeSingle();
@@ -42,5 +50,5 @@ export async function processApplianceOverdues(today = new Date().toISOString().
             dedupeKey: `appliance-due-soon:${row.id}`,
         });
     }
-    return { checked: data?.length ?? 0, cases, meterRequests };
+    return { checked: data.length, cases, meterRequests };
 }

@@ -136,10 +136,6 @@
             autocomplete="off"
           />
           <p v-if="field.help" class="reg-help">{{ field.help }}</p>
-          <p v-if="resource === 'appliance-units' && field.key === 'siteId'" class="reg-help">
-            Select the Beverly site that holds this unit. Leave it unassigned if the location is unknown.
-            <router-link to="/sites" data-testid="manage-stock-sites">Manage sites</router-link>
-          </p>
         </div>
 
         <div v-if="resource === 'appliance-types'" class="reg-field">
@@ -169,7 +165,7 @@
           <p><strong>{{ unit.serial_number }}</strong> · {{ unit.pue_appliance_types?.name }}</p>
           <dl class="unit-facts">
             <div><dt>Status</dt><dd>{{ statusText(unit.status) }}</dd></div>
-            <div><dt>Stock location</dt><dd>{{ unit.pue_sites?.name ?? '—' }}</dd></div>
+            <div><dt>Stock location</dt><dd>{{ unit.station_id ?? '—' }}</dd></div>
             <div><dt>Category</dt><dd>{{ unit.pue_appliance_types?.category ?? '—' }}</dd></div>
             <div><dt>Added to inventory</dt><dd>{{ formatPueDate(unit.created_at) }}</dd></div>
             <div v-if="unit.notes"><dt>Notes</dt><dd>{{ unit.notes }}</dd></div>
@@ -178,7 +174,7 @@
           <ul v-if="unit.pue_appliance_stock_events.length" class="unit-history">
             <li v-for="event in unit.pue_appliance_stock_events" :key="event.id">
               <strong>{{ event.from_status ? statusText(event.from_status) + ' → ' + statusText(event.to_status) : 'Added as ' + statusText(event.to_status) }}</strong>
-              <small>{{ formatPueDate(event.created_at) }}<template v-if="event.from_status && event.from_site_id !== event.to_site_id"> · Stock location changed</template></small>
+              <small>{{ formatPueDate(event.created_at) }}<template v-if="event.from_status && (event.from_site_id !== event.to_site_id || event.from_station_id !== event.to_station_id)"> · Stock location changed</template></small>
             </li>
           </ul>
           <p v-else class="reg-help">No stock changes recorded since tracking began.</p>

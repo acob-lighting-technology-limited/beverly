@@ -68,7 +68,7 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/pue/swaps/:id/paystack/verify', { money: true }), post('/api/v1/pue/swaps/:id/cancel', { money: true }),
     // Beverly PUE appliances. Selling takes a deposit and payments are money received; the rest moves no money.
     post('/api/v1/pue/appliances/:resource'), patch('/api/v1/pue/appliances/:resource/:id'),
-    post('/api/v1/pue/appliance-sales', { money: true }), post('/api/v1/pue/appliance-sales/:id/payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/end'),
+    post('/api/v1/pue/appliance-sales', { money: true }), post('/api/v1/pue/appliance-sales/:id/payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/end'), patch('/api/v1/pue/appliance-sales/:id/contact'),
     post('/api/v1/pue/appliance-sales/:id/scheduled-payment', { money: true }), post('/api/v1/pue/appliance-sales/:id/receipt-upload'),
     patch('/api/v1/pue/appliance-payment-settings'),
     post('/api/v1/pue/appliance-sales/:id/paystack', { money: true }), post('/api/v1/pue/appliance-sales/:id/paystack/verify', { money: true }),
