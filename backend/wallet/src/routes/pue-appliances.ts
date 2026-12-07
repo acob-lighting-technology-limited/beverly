@@ -21,7 +21,7 @@ import { adminClient } from '../db/supabase.js';
 import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
-import { listApplianceRecoveryCases } from '../services/pue-appliances.js';
+import { emailAddress, listBeverlyStations, listApplianceRecoveryCases, updateSaleContact } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
 import {
     applianceStockSummary, createApplianceResource, createFault, createReceiptUpload, createRecoveryCase, endApplianceSale, getApplianceSale, getApplianceLifecycle, importApplianceUnits, isApplianceResource, listApplianceResource,
@@ -68,6 +68,11 @@ const route: FastifyPluginAsync = async (fastify) => {
             await audit(req, 'pue.appliance_payment_settings.updated', 'pue_settings', 'appliance_manual_repayments_enabled', settings);
             return { settings };
         } catch (error) { return fail(reply, error); }
+    });
+
+    fastify.get('/beverly-stations', async (_req, reply) => {
+        try { const items = await listBeverlyStations(); return { ok: true, items, total: items.length }; }
+        catch (error) { return fail(reply, error); }
     });
 
     fastify.get('/appliances/:resource', async (req, reply) => {
@@ -172,8 +177,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
-            const { instalmentIds, channel } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24), channel: z.enum(['ussd', 'bank_transfer']).optional() }).parse(req.body);
-            const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId, undefined, channel);
+            const { instalmentIds, channel, email } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24), channel: z.enum(['ussd', 'bank_transfer']).optional(), email: emailAddress.optional() }).parse(req.body);
+            const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId, undefined, channel, email);
             await audit(req, 'pue.appliance_paystack.started', 'pue_appliance_sale', id, { reference: checkout.reference, amountMinor: checkout.amountMinor });
             return reply.code(201).send({ ok: true, checkout });
         } catch (error) { return fail(reply, error); }
@@ -184,6 +189,17 @@ const route: FastifyPluginAsync = async (fastify) => {
         const { id } = req.params as { id: string };
         const { reference } = z.object({ reference: z.string().max(100).optional() }).parse(req.body ?? {});
         try { return { ok: true, ...(await verifyAppliancePaystack(id, true, reference)), sale: await getApplianceSale(id) }; } catch (error) { return fail(reply, error); }
+    });
+
+    fastify.patch('/appliance-sales/:id/contact', async (req, reply) => {
+        const actor = req.actor!;
+        if (!operatorOnly(actor.role, reply)) return undefined;
+        const { id } = req.params as { id: string };
+        try {
+            await updateSaleContact(id, req.body);
+            await audit(req, 'pue.appliance_sale.contact_updated', 'pue_appliance_sale', id);
+            return { ok: true, sale: await getApplianceSale(id) };
+        } catch (error) { return fail(reply, error); }
     });
 
     fastify.post('/appliance-sales/:id/crm-phone-sync', async (req, reply) => {

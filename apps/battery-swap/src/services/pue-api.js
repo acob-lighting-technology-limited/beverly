@@ -97,6 +97,7 @@ function query(params = {}) {
 
 /** Registry resources live under /registry; appliance-types and appliance-units live under /appliances. */
 function resourcePath(resource) {
+  if (resource === "beverly-stations") return "/beverly-stations";
   return resource.startsWith("appliance-") ? `/appliances/${resource.slice("appliance-".length)}` : `/registry/${resource}`;
 }
 
@@ -172,8 +173,11 @@ export const pueApi = {
   async recordScheduledAppliancePayment(id, body, idempotencyKey) {
     return (await request("POST", `/appliance-sales/${id}/scheduled-payment`, body, { idempotencyKey })).sale;
   },
-  async startAppliancePaystack(id, instalmentIds, channel) {
-    return (await request("POST", `/appliance-sales/${id}/paystack`, { instalmentIds, channel })).checkout;
+  async updateApplianceSaleContact(id, body) {
+    return (await request("PATCH", `/appliance-sales/${id}/contact`, body)).sale;
+  },
+  async startAppliancePaystack(id, instalmentIds, channel, email) {
+    return (await request("POST", `/appliance-sales/${id}/paystack`, { instalmentIds, channel, email })).checkout;
   },
   async listFinanceExceptions(params) {
     return request("GET", `/appliance-finance-exceptions${query(params)}`);
