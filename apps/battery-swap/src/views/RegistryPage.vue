@@ -209,7 +209,7 @@
         <h2 id="import-title" class="reg-dialog-title">Import {{ config.title.toLowerCase() }}</h2>
         <div class="import-step">
           <strong>1. Prepare the CSV</strong>
-          <p class="reg-help">Use the template for up to 500 rows. {{ resource === 'appliance-units' ? 'Use existing appliance type IDs and, where applicable, existing PUE site IDs.' : 'Any IDs entered must match existing Beverly records.' }}</p>
+          <p class="reg-help">Use the template for up to 500 rows. {{ resource === 'appliance-units' ? 'appliance_type is the name in your catalogue. station_id is the Beverly station ID holding the unit; a unit without one cannot be sold. status is in_stock, faulty or retired.' : 'Any IDs entered must match existing Beverly records.' }}</p>
           <button type="button" class="reg-btn" data-testid="registry-import-template" @click="downloadTemplate">Download CSV template</button>
         </div>
         <div class="import-step reg-field">
@@ -336,7 +336,7 @@ function onSearch() {
 
 async function chooseImport(event) {
   importProblems.value = [];
-  try { importRows.value = await parsePueImport(event.target.files?.[0], resource.value); }
+  try { importRows.value = await parsePueImport(event.target.files?.[0], resource.value, { types: store.options["appliance-types"] ?? [] }); }
   catch (failure) { importRows.value = []; importProblems.value = [failure.message]; }
 }
 function downloadTemplate() {
