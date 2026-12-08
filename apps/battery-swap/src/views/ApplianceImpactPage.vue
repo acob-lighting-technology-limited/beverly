@@ -8,10 +8,10 @@
     </header>
 
     <div v-if="ops.errors.impact" class="reg-alert" role="alert"><span>{{ ops.errors.impact }}</span><button type="button" class="reg-btn" @click="load">Try again</button></div>
-    <p v-else-if="!report" class="reg-help" role="status">Loading…</p>
-    <p v-else-if="!report.items.length" class="reg-help" data-testid="impact-empty">No measurements yet. Meters are measured once a day.</p>
+    <RegState v-else-if="!report" loading />
+    <div v-else-if="!report.items.length" data-testid="impact-empty"><RegState empty title="No measurements yet" note="Meters are measured once a day." /></div>
     <template v-else>
-      <dl class="imp-facts" data-testid="impact-overall">
+      <dl class="reg-stats" data-testid="impact-overall">
         <div><dt>Sales measured</dt><dd>{{ report.overall.measured }} of {{ report.overall.sales }}</dd></div>
         <div><dt>Average before</dt><dd>{{ kwh(report.overall.beforeKwhPerDay) }}</dd></div>
         <div><dt>Average after</dt><dd>{{ kwh(report.overall.afterKwhPerDay) }}</dd></div>
@@ -26,25 +26,25 @@
       </p>
 
       <template v-for="group in groups" :key="group.title">
-        <h2 class="imp-h">{{ group.title }}</h2>
+        <h2 class="reg-h">{{ group.title }}</h2>
         <div class="reg-table-wrap">
-          <table class="reg-table" :data-testid="group.testid">
+          <table v-stack-table class="reg-table" :data-testid="group.testid">
             <thead><tr><th scope="col">{{ group.column }}</th><th scope="col">Measured</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Compared change</th><th scope="col">Used more</th></tr></thead>
             <tbody><tr v-for="row in group.rows" :key="row.name"><td>{{ row.name }}</td><td>{{ row.measured }} of {{ row.sales }}</td><td>{{ kwh(row.beforeKwhPerDay) }}</td><td>{{ kwh(row.afterKwhPerDay) }}</td><td>{{ percent(row.netPercent) }}</td><td>{{ row.increased }}</td></tr></tbody>
           </table>
         </div>
       </template>
 
-      <h2 class="imp-h">Meters</h2>
+      <h2 class="reg-h">Meters</h2>
       <div class="reg-table-wrap">
-        <table class="reg-table" data-testid="impact-meters">
+        <table v-stack-table class="reg-table" data-testid="impact-meters">
           <thead><tr><th scope="col">Customer and meter</th><th scope="col">Appliance</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th><th scope="col">Result</th><th scope="col"><span class="reg-sr">Actions</span></th></tr></thead>
           <tbody>
             <tr v-for="item in report.items" :key="item.sale_id">
-              <td>{{ item.customer }}<br /><small class="reg-help">{{ item.meter_id }} · {{ item.station_id }}</small></td>
-              <td>{{ item.appliance }}<small v-if="item.other_appliance" class="reg-help"><br />Meter has more than one appliance</small></td>
-              <td>{{ kwh(item.baseline_kwh_per_day) }}<br /><small class="reg-help">{{ item.baseline_days }} days</small></td>
-              <td>{{ kwh(item.after_kwh_per_day) }}<br /><small class="reg-help">{{ item.after_days }} days</small></td>
+              <td>{{ item.customer }}<small class="reg-sub">{{ item.meter_id }} · {{ item.station_id }}</small></td>
+              <td>{{ item.appliance }}<small v-if="item.other_appliance" class="reg-sub">Meter has more than one appliance</small></td>
+              <td>{{ kwh(item.baseline_kwh_per_day) }}<small class="reg-sub">{{ item.baseline_days }} days</small></td>
+              <td>{{ kwh(item.after_kwh_per_day) }}<small class="reg-sub">{{ item.after_days }} days</small></td>
               <td>{{ percent(item.changePercent) }}</td>
               <td><span class="reg-badge">{{ OUTCOMES[item.outcome] }}</span></td>
               <td class="reg-actions"><button type="button" class="reg-btn" :data-testid="`impact-view-${item.sale_id}`" @click="view(item)">Daily use</button></td>
@@ -53,8 +53,8 @@
         </table>
       </div>
 
-      <section v-if="selected" class="imp-card" aria-live="polite" data-testid="impact-chart">
-        <h2 class="imp-h">{{ selected.customer }} · {{ selected.appliance }}</h2>
+      <section v-if="selected" class="reg-card imp-card" aria-live="polite" data-testid="impact-chart">
+        <h2 class="reg-h">{{ selected.customer }} · {{ selected.appliance }}</h2>
         <p v-if="ops.errors.series" class="reg-problems" role="alert">{{ ops.errors.series }}</p>
         <p v-else-if="!series" class="reg-help" role="status">Loading daily readings…</p>
         <p v-else-if="!series.days.length" class="reg-help">No usable daily readings for this meter.</p>
@@ -73,6 +73,8 @@
 <script setup>
 /** Before and after electricity use for meters with an appliance. Server measurements only. */
 import { computed, onMounted, ref } from "vue";
+import RegState from "./RegState.vue";
+import { vStackTable } from "../services/stack-table.js";
 import { usePueOperationsStore } from "../stores/pue-operations-store.js";
 import { formatPueDate } from "../services/pue-api.js";
 
@@ -113,10 +115,7 @@ onMounted(load);
 </script>
 
 <style scoped>
-.imp-h { font-size: 1rem; margin: 20px 0 8px; }
-.imp-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; margin: 0 0 8px; }
-.imp-facts div { padding: 12px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); background: var(--acob-surface); }
-.imp-facts dd { margin: 4px 0 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.imp-card { grid-template-columns: minmax(0, 1fr); max-width: none; margin-top: 18px; }
 .imp-card svg { width: 100%; height: 180px; }
 .imp-before { fill: var(--acob-muted, #6b7280); }
 .imp-after { fill: var(--acob-green, #12862f); }

@@ -121,7 +121,7 @@ const GROUPS: Group[] = [
     { key: 'appliance-units', to: '/appliance-units', label: 'Units' },
     { key: 'appliance-stock-ops', to: '/appliance-stock-ops', label: 'Operations' }
   ] },
-  { id: 'appliance-sales', label: 'Sales', area: 'appliances', icon: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'], screens: [{ key: 'appliance-sales', to: '/appliance-sales', label: 'Sales' }, { key: 'appliance-repayments', to: '/appliance-repayments', label: 'Repayments' }, { key: 'appliance-collections', to: '/appliance-collections', label: 'Collections' }] },
+  { id: 'appliance-sales', label: 'Sales', area: 'appliances', icon: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'], screens: [{ key: 'appliance-sales', to: '/appliance-sales', label: 'Sales' }, { key: 'appliance-deployments', to: '/appliance-deployments', label: 'Deployments' }, { key: 'appliance-repayments', to: '/appliance-repayments', label: 'Repayments' }, { key: 'appliance-collections', to: '/appliance-collections', label: 'Collections' }] },
   { id: 'service', label: 'Service', area: 'appliances', icon: ['M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', 'M12 9v4', 'M12 17h.01'], screens: [{ key: 'appliance-faults', to: '/appliance-faults', label: 'Faults' }] }
 ];
 

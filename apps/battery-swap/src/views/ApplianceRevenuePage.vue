@@ -15,30 +15,30 @@
     </form>
 
     <div v-if="ops.errors.revenue" class="reg-alert" role="alert"><span>{{ ops.errors.revenue }}</span><button type="button" class="reg-btn" @click="load">Try again</button></div>
-    <p v-else-if="!report" class="reg-help" role="status">Loading…</p>
+    <RegState v-else-if="!report" loading />
     <template v-else>
       <p v-if="report.truncated" class="reg-alert" role="alert">There are more records than one report can read, so these totals are incomplete.</p>
 
-      <h2 class="rev-h">All appliance sales to date</h2>
-      <dl class="rev-facts" data-testid="revenue-position">
+      <h2 class="reg-h">All appliance sales to date</h2>
+      <dl class="reg-stats" data-testid="revenue-position">
         <div v-for="item in position" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ nairaFromMinor(item.value) }}</dd></div>
       </dl>
 
-      <h2 class="rev-h">{{ formatPueDate(report.from) }} to {{ formatPueDate(report.to) }}</h2>
-      <dl class="rev-facts">
+      <h2 class="reg-h">{{ formatPueDate(report.from) }} to {{ formatPueDate(report.to) }}</h2>
+      <dl class="reg-stats">
         <div><dt>Appliance money collected</dt><dd>{{ nairaFromMinor(report.period.collectedMinor) }}</dd></div>
         <div><dt>Swap takings, less refunds</dt><dd>{{ nairaFromMinor(report.period.swapMinor) }}</dd></div>
         <div><dt>Payments with no reference or receipt</dt><dd>{{ report.period.unevidencedCount }}</dd></div>
       </dl>
 
       <template v-for="table in tables" :key="table.title">
-        <h2 class="rev-h">{{ table.title }}</h2>
+        <h2 class="reg-h">{{ table.title }}</h2>
         <div class="reg-table-wrap">
-          <table class="reg-table" :data-testid="table.testid">
+          <table v-stack-table class="reg-table" :data-testid="table.testid">
             <thead><tr><th v-for="c in table.columns" :key="c.label" scope="col">{{ c.label }}</th></tr></thead>
             <tbody><tr v-for="(row, i) in table.rows" :key="i"><td v-for="c in table.columns" :key="c.label">{{ c.value(row) }}</td></tr></tbody>
           </table>
-          <p v-if="!table.rows.length" class="reg-help rev-empty">Nothing recorded in this period.</p>
+          <RegState :empty="!table.rows.length" title="Nothing recorded in this period" />
         </div>
       </template>
     </template>
@@ -48,6 +48,8 @@
 <script setup>
 /** Appliance revenue tracking. Every figure comes from recorded sales and payments. */
 import { computed, onMounted, ref } from "vue";
+import RegState from "./RegState.vue";
+import { vStackTable } from "../services/stack-table.js";
 import { usePueOperationsStore } from "../stores/pue-operations-store.js";
 import { formatPueDate, nairaFromMinor } from "../services/pue-api.js";
 
@@ -98,10 +100,7 @@ onMounted(load);
 </script>
 
 <style scoped>
-.rev-range { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 8px; }
-.rev-h { font-size: 1rem; margin: 20px 0 8px; }
-.rev-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; margin: 0; }
-.rev-facts div { padding: 12px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); background: var(--acob-surface); }
-.rev-facts dd { margin: 4px 0 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
-.rev-empty { padding: 12px; }
+.rev-range { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.rev-range .reg-field { flex: 1 1 160px; max-width: 220px; }
+.rev-range .reg-btn { margin-bottom: 16px; }
 </style>

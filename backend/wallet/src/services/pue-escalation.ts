@@ -149,7 +149,7 @@ export const escalationUpdateSchema = z.object({
 async function liveCase(id: string) {
     z.string().uuid().parse(id);
     const { data, error } = await adminClient.from('pue_appliance_recovery_cases')
-        .select('id, sale_id, stage, status, disconnect_decision, pue_appliance_sales(meter_id)').eq('id', id).in('status', OPEN).maybeSingle();
+        .select('id, sale_id, stage, status, disconnect_decision, pue_appliance_sales(meter_id, deployment_status)').eq('id', id).in('status', OPEN).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data?.stage) throw new PueApplianceError('not_found', 'That escalation case is no longer open.', 404);
     return data;
@@ -176,7 +176,11 @@ export async function decideDisconnect(id: string, body: unknown, actorId: strin
     if (item.stage !== 'disconnect_approval' || item.disconnect_decision) {
         throw new PueApplianceError('not_awaiting_approval', 'This case is not waiting for a disconnect decision.', 409);
     }
-    const meterId = (item.pue_appliance_sales as unknown as { meter_id: string | null } | null)?.meter_id;
+    const sale = item.pue_appliance_sales as unknown as { meter_id: string | null; deployment_status: string } | null;
+    const meterId = sale?.meter_id;
+    if (decision === 'approved' && ['pending', 'scheduled', 'dispatched'].includes(sale?.deployment_status ?? '')) {
+        throw new PueApplianceError('not_deployed', 'This customer has not received the appliance, so their meter cannot be disconnected for it.', 409);
+    }
     if (decision === 'approved' && !meterId) throw new PueApplianceError('meter_required', 'This sale has no linked meter.', 409);
     // Claim the decision first, so two approvers cannot raise two requests.
     const claimed = await adminClient.from('pue_appliance_recovery_cases')

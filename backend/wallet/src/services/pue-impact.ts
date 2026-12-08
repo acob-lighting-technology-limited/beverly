@@ -104,7 +104,14 @@ export function summariseImpact(rows: (ImpactRow & { appliance: string })[]) {
     return { overall: totals(assessed), byAppliance: group((r) => r.appliance), byStation: group((r) => r.station_id), items: assessed };
 }
 
-type ImpactSale = { id: string; meter_id: string; station_id: string; status: string; created_at: string; ended_at: string | null };
+type ImpactSale = { id: string; meter_id: string; station_id: string; status: string; created_at: string; ended_at: string | null; deployment_status: string; deployed_on: string | null };
+
+/** The day use began. Null while the customer is still waiting for the appliance. */
+export function startedOn(sale: { created_at: string; deployment_status: string; deployed_on: string | null }) {
+    if (sale.deployment_status === 'deployed') return sale.deployed_on;
+    // Older sales never recorded a delivery, so the sale date is the best known start.
+    return sale.deployment_status === 'unrecorded' ? lagosDay(Date.parse(sale.created_at)) : null;
+}
 
 const dailyUse = async (station: string, meter: string, from: string, to: string) => {
     if (from > to) return [];
@@ -115,13 +122,13 @@ const dailyUse = async (station: string, meter: string, from: string, to: string
 
 /** Measures one sale and stores it. A fuller earlier baseline is kept if old readings have since gone. */
 async function measure(sale: ImpactSale, previous: ImpactRow | undefined, all: ImpactSale[], stationUse: (s: string, f: string, t: string) => Promise<number | null>, today: string) {
-    const installedOn = lagosDay(Date.parse(sale.created_at));
+    const installedOn = startedOn(sale)!;
     const windows = impactWindows(installedOn, sale.ended_at ? lagosDay(Date.parse(sale.ended_at)) : null, today);
     const [before, after] = await Promise.all([
         dailyUse(sale.station_id, sale.meter_id, windows.before.from, windows.before.to).then(averageUse),
         dailyUse(sale.station_id, sale.meter_id, windows.after.from, windows.after.to).then(averageUse),
     ]);
-    const keep = previous && previous.baseline_days > before.days;
+    const keep = previous && previous.installed_on === installedOn && previous.baseline_days > before.days;
     const row: ImpactRow = {
         sale_id: sale.id, station_id: sale.station_id, meter_id: sale.meter_id, installed_on: installedOn,
         baseline_days: keep ? previous.baseline_days : before.days,
@@ -143,7 +150,7 @@ const BATCH = 60;
 /** Daily. Works through the least recently measured sales so one run stays short. */
 export async function refreshApplianceImpact(today = lagosDay(Date.now())): Promise<void> {
     const [sales, stored] = await Promise.all([
-        readAll<ImpactSale>((a, b) => adminClient.from('pue_appliance_sales').select('id, meter_id, station_id, status, created_at, ended_at').not('meter_id', 'is', null).not('station_id', 'is', null).order('id').range(a, b)),
+        readAll<ImpactSale>((a, b) => adminClient.from('pue_appliance_sales').select('id, meter_id, station_id, status, created_at, ended_at, deployment_status, deployed_on').not('meter_id', 'is', null).not('station_id', 'is', null).order('id').range(a, b)),
         readAll<ImpactRow>((a, b) => adminClient.from('pue_appliance_impact').select('*').order('sale_id').range(a, b)),
     ]);
     const previous = new Map(stored.rows.map((r) => [r.sale_id, r]));
@@ -158,8 +165,9 @@ export async function refreshApplianceImpact(today = lagosDay(Date.now())): Prom
         }
         return cache.get(key)!;
     };
-    const queue = [...sales.rows].sort((a, b) => (previous.get(a.id)?.computed_at ?? '').localeCompare(previous.get(b.id)?.computed_at ?? '')).slice(0, BATCH);
-    for (const sale of queue) await measure(sale, previous.get(sale.id), sales.rows, stationUse, today);
+    const inUse = sales.rows.filter((sale) => startedOn(sale));
+    const queue = [...inUse].sort((a, b) => (previous.get(a.id)?.computed_at ?? '').localeCompare(previous.get(b.id)?.computed_at ?? '')).slice(0, BATCH);
+    for (const sale of queue) await measure(sale, previous.get(sale.id), inUse, stationUse, today);
 }
 
 type SaleNames = { pue_appliance_sales: { status: string; customers: Parameters<typeof namedCustomer>[0]; pue_appliances: { serial_number: string; pue_appliance_types: { name: string } | null } | null } | null };
@@ -181,10 +189,11 @@ export async function impactReport() {
 /** Day by day use around one sale, for the chart. Days without real readings are simply absent. */
 export async function impactSeries(saleId: string, today = lagosDay(Date.now())) {
     z.string().uuid().parse(saleId);
-    const { data, error } = await adminClient.from('pue_appliance_sales').select('meter_id, station_id, created_at').eq('id', saleId).maybeSingle();
+    const { data, error } = await adminClient.from('pue_appliance_sales').select('meter_id, station_id, created_at, deployment_status, deployed_on').eq('id', saleId).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data?.meter_id || !data.station_id) throw new PueApplianceError('meter_required', 'This sale has no meter and station to measure.', 404);
-    const installedOn = lagosDay(Date.parse(data.created_at));
+    const installedOn = startedOn(data);
+    if (!installedOn) throw new PueApplianceError('not_deployed', 'The customer has not received this appliance yet.', 409);
     const from = addDays(installedOn, -BASELINE_DAYS);
     const days = await dailyUse(data.station_id, data.meter_id, from, addDays(today, -1));
     return { installedOn, from, days };

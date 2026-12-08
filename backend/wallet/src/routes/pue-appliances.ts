@@ -17,6 +17,8 @@
  *   GET|POST /api/v1/pue/appliance-stock-counts     periodic counts
  *   GET   /api/v1/pue/appliance-inspections         returned units waiting for inspection
  *   POST  /api/v1/pue/appliance-units/:id/inspection  pass, repair or scrap
+ *   GET   /api/v1/pue/deployments?status=           sales waiting for, or given, their appliance
+ *   POST  /api/v1/pue/deployments/:saleId           schedule, dispatch, failed attempt, received
  *   GET   /api/v1/pue/appliance-management          arrears, collection rate, expected cash
  *   GET   /api/v1/pue/appliance-customer-risk       repayment and purchase history flag
  *   GET|PATCH /api/v1/pue/appliance-summary-settings  weekly manager email (super admin)
@@ -31,6 +33,7 @@ import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
 import { closeTransfer, dispatchAppliance, inspectAppliance, listInspectionQueue, listStockCounts, listStockLevels, listTechnicians, listTransfers, recordStockCount, setStockMinimum } from '../services/pue-stock.js';
 import { customerRisk, getSummarySettings, managementView, updateSummarySettings } from '../services/pue-management.js';
+import { listDeployments, moveDeployment } from '../services/pue-deployment.js';
 import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
 import { emailAddress, listBeverlyStations, listApplianceRecoveryCases, updateSaleContact } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
@@ -358,6 +361,12 @@ const route: FastifyPluginAsync = async (fastify) => {
             return { ok: true, settings };
         } catch (error) { return fail(reply, error); }
     });
+    fastify.get('/deployments', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try { return { ok: true, ...(await listDeployments((req.query as { status?: string }).status)) }; }
+        catch (error) { return fail(reply, error); }
+    });
+    write('/deployments/:id', 'pue.appliance_deployment.moved', 'pue_appliance_sale', async (body, actorId, id) => ({ target: id, result: await moveDeployment(id, body, actorId) }));
     read('/appliance-technicians', 'items', () => listTechnicians());
     read('/appliance-transfers', 'items', (query) => listTransfers(query.status));
     read('/appliance-stock-levels', 'items', () => listStockLevels());
