@@ -10,7 +10,16 @@
  *   POST  /api/v1/pue/appliance-sales/:id/payment   record cash / transfer / POS (Idempotency-Key)
  *   POST  /api/v1/pue/appliance-sales/:id/end       repossess or cancel (operators)
  *   GET|POST /api/v1/pue/appliance-faults           list / report a fault
- *   PATCH /api/v1/pue/appliance-faults/:id          move a fault along or resolve it
+ *   PATCH /api/v1/pue/appliance-faults/:id          assign, move along or resolve a fault
+ *   GET|POST /api/v1/pue/appliance-transfers        list / dispatch to another station
+ *   POST  /api/v1/pue/appliance-transfers/:id/close receive or cancel
+ *   GET|POST /api/v1/pue/appliance-stock-levels     minimums and low-stock alerts
+ *   GET|POST /api/v1/pue/appliance-stock-counts     periodic counts
+ *   GET   /api/v1/pue/appliance-inspections         returned units waiting for inspection
+ *   POST  /api/v1/pue/appliance-units/:id/inspection  pass, repair or scrap
+ *   GET   /api/v1/pue/appliance-management          arrears, collection rate, expected cash
+ *   GET   /api/v1/pue/appliance-customer-risk       repayment and purchase history flag
+ *   GET|PATCH /api/v1/pue/appliance-summary-settings  weekly manager email (super admin)
  *
  * Staff only (PUE portal). Writes need an operations role and are audited. No hardware is switched here.
  */
@@ -20,6 +29,8 @@ import { logAction } from '../services/audit.js';
 import { adminClient } from '../db/supabase.js';
 import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
 import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { closeTransfer, dispatchAppliance, inspectAppliance, listInspectionQueue, listStockCounts, listStockLevels, listTechnicians, listTransfers, recordStockCount, setStockMinimum } from '../services/pue-stock.js';
+import { customerRisk, getSummarySettings, managementView, updateSummarySettings } from '../services/pue-management.js';
 import { getAppliancePaymentSettings, updateAppliancePaymentSettings } from '../services/pue-appliances.js';
 import { emailAddress, listBeverlyStations, listApplianceRecoveryCases, updateSaleContact } from '../services/pue-appliances.js';
 import { startAppliancePaystack, verifyAppliancePaystack } from '../services/pue-appliance-paystack.js';
@@ -311,11 +322,58 @@ const route: FastifyPluginAsync = async (fastify) => {
         if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
-            const fault = await updateFault(id, req.body);
+            const assigns = Boolean((req.body as { assignedTo?: string | null } | null)?.assignedTo);
+            const fault = await updateFault(id, req.body, assigns ? await listTechnicians() : []);
             await audit(req, 'pue.appliance_fault.updated', 'pue_appliance_fault', id, { status: (req.body as { status?: string }).status });
             return { ok: true, fault };
         } catch (error) { return fail(reply, error); }
     });
+
+    const read = (path: string, key: string, load: (query: Record<string, string>) => Promise<unknown>) =>
+        fastify.get(path, async (req, reply) => {
+            reply.header('Cache-Control', 'no-store');
+            try { return { ok: true, [key]: await load(req.query as Record<string, string>) }; }
+            catch (error) { return fail(reply, error); }
+        });
+    const write = (path: string, action: string, targetType: string, run: (body: unknown, actorId: string, id: string) => Promise<{ target: string; result: unknown }>) =>
+        fastify.post(path, async (req, reply) => {
+            const actor = req.actor!;
+            if (!operatorOnly(actor.role, reply)) return undefined;
+            try {
+                const { target, result } = await run(req.body, actor.userId, (req.params as { id?: string }).id ?? '');
+                await audit(req, action, targetType, target, req.body as Record<string, unknown>);
+                return { ok: true, item: result };
+            } catch (error) { return fail(reply, error); }
+        });
+
+    read('/appliance-management', 'view', () => managementView());
+    read('/appliance-customer-risk', 'risk', (query) => customerRisk(query));
+    read('/appliance-summary-settings', 'settings', () => getSummarySettings());
+    fastify.patch('/appliance-summary-settings', async (req, reply) => {
+        const actor = req.actor!;
+        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can turn the weekly summary on or off.' });
+        try {
+            const settings = await updateSummarySettings(req.body, actor.userId);
+            await audit(req, 'pue.appliance_summary_settings.updated', 'pue_settings', 'appliance_weekly_summary_enabled', settings);
+            return { ok: true, settings };
+        } catch (error) { return fail(reply, error); }
+    });
+    read('/appliance-technicians', 'items', () => listTechnicians());
+    read('/appliance-transfers', 'items', (query) => listTransfers(query.status));
+    read('/appliance-stock-levels', 'items', () => listStockLevels());
+    read('/appliance-stock-counts', 'items', () => listStockCounts());
+    read('/appliance-inspections', 'items', () => listInspectionQueue());
+    write('/appliance-transfers', 'pue.appliance_transfer.dispatched', 'pue_appliance_transfer', async (body, actorId) => {
+        const item = await dispatchAppliance(body, actorId); return { target: item.id, result: item };
+    });
+    write('/appliance-transfers/:id/close', 'pue.appliance_transfer.closed', 'pue_appliance_transfer', async (body, actorId, id) => ({ target: id, result: await closeTransfer(id, body, actorId) }));
+    write('/appliance-stock-levels', 'pue.appliance_stock_minimum.set', 'pue_appliance_stock_minimum', async (body, actorId) => {
+        const item = await setStockMinimum(body, actorId); return { target: `${item.stationId}:${item.typeId}`, result: item };
+    });
+    write('/appliance-stock-counts', 'pue.appliance_stock_count.recorded', 'pue_appliance_stock_count', async (body, actorId) => {
+        const item = await recordStockCount(body, actorId) as { id: string }; return { target: item.id, result: item };
+    });
+    write('/appliance-units/:id/inspection', 'pue.appliance_unit.inspected', 'pue_appliance', async (body, actorId, id) => ({ target: id, result: await inspectAppliance(id, body, actorId) }));
 };
 
 export default route;

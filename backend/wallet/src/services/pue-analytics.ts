@@ -56,7 +56,7 @@ const toMs = (value: unknown): number | null => {
 };
 
 /** Reads every page of a query, stopping at a hard cap. Returns the rows and whether the cap cut it short. */
-async function readAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message?: string } | null }>): Promise<{ rows: T[]; truncated: boolean }> {
+export async function readAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message?: string } | null }>): Promise<{ rows: T[]; truncated: boolean }> {
     const rows: T[] = [];
     for (let from = 0; from < ROW_CAP; from += PAGE) {
         const { data, error } = await build(from, from + PAGE - 1);
@@ -185,7 +185,7 @@ export function buildApplianceAnalytics(input: {
     const typeById = new Map(types.map((t) => [t.id, t]));
     const unitType = new Map(units.map((u) => [u.id, u.type_id]));
 
-    const unitsByStatus: Record<string, number> = { in_stock: 0, sold: 0, faulty: 0, retired: 0 };
+    const unitsByStatus: Record<string, number> = { in_stock: 0, in_transit: 0, inspection: 0, sold: 0, faulty: 0, retired: 0 };
     for (const unit of units) unitsByStatus[unit.status] = (unitsByStatus[unit.status] ?? 0) + 1;
 
     const paidBySale = new Map<string, number>();

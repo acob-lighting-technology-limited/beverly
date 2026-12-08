@@ -7,6 +7,8 @@ import SwapsPage from '../views/SwapsPage.vue';
 import AppliancesOverviewPage from '../views/AppliancesOverviewPage.vue';
 import ApplianceSalesPage from '../views/ApplianceSalesPage.vue';
 import ApplianceFaultsPage from '../views/ApplianceFaultsPage.vue';
+import ApplianceStockOpsPage from '../views/ApplianceStockOpsPage.vue';
+import ApplianceManagementPage from '../views/ApplianceManagementPage.vue';
 import ApplianceAnalyticsPage from '../views/ApplianceAnalyticsPage.vue';
 import BatteryDashboardPage from '../views/BatteryDashboardPage.vue';
 import BatteryAnalyticsPage from '../views/BatteryAnalyticsPage.vue';
@@ -87,6 +89,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/appliance-repayments', name: 'appliance-repayments', component: ApplianceSalesPage, props: { repayments: true }, meta: { title: 'Appliance repayments', area: 'appliances' } },
   { path: '/appliance-analytics', name: 'appliance-analytics', component: ApplianceAnalyticsPage, meta: { title: 'Appliance analytics', area: 'appliances' } },
   { path: '/appliance-faults', name: 'appliance-faults', component: ApplianceFaultsPage, meta: { title: 'Faults and service', area: 'appliances' } },
+  { path: '/appliance-stock-ops', name: 'appliance-stock-ops', component: ApplianceStockOpsPage, meta: { title: 'Stock operations', area: 'appliances' } },
+  { path: '/appliance-management', name: 'appliance-management', component: ApplianceManagementPage, meta: { title: 'Management', area: 'appliances' } },
   // Old demo pages were replaced by the registry screens above.
   { path: '/stations', redirect: '/sites' },
   { path: '/fleet', redirect: '/bikes' },

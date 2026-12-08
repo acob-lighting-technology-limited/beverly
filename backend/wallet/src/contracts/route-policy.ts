@@ -74,6 +74,8 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/pue/appliance-sales/:id/paystack', { money: true }), post('/api/v1/pue/appliance-sales/:id/paystack/verify', { money: true }),
     post('/api/v1/pue/appliance-sales/:id/recovery-cases'), patch('/api/v1/pue/appliance-recovery-cases/:id'), post('/api/v1/pue/appliance-sales/:id/meter-actions'),
     post('/api/v1/pue/appliance-faults'), patch('/api/v1/pue/appliance-faults/:id'),
+    post('/api/v1/pue/appliance-transfers'), post('/api/v1/pue/appliance-transfers/:id/close'), post('/api/v1/pue/appliance-stock-levels'),
+    post('/api/v1/pue/appliance-stock-counts'), post('/api/v1/pue/appliance-units/:id/inspection'), patch('/api/v1/pue/appliance-summary-settings'),
     // Beverly AI — chat completions, audio transcription (no money writes)
     post('/api/v1/acobot/chat'), post('/api/v1/acobot/transcribe'),
 ];

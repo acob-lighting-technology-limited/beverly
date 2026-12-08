@@ -123,6 +123,7 @@ RESOURCES["appliance-types"] = {
     { key: "name", row: "name", label: "Name", type: "text", required: true, help: "For example Chest freezer 200L." },
     { key: "category", row: "category", label: "Category", type: "select", lookup: "appliance-categories", required: true, default: "other", help: "Add more choices under Appliance categories." },
     { key: "defaultPriceMinor", row: "default_price_minor", label: "Standard price (₦)", type: "naira", help: "For example 900,000. Leave empty if the price varies." },
+    { key: "warrantyMonths", row: "warranty_months", label: "Warranty (months)", type: "number", help: "Counted from the sale date. Leave empty if not known; enter 0 for no warranty." },
     { key: "notes", row: "notes", label: "Notes", type: "text" }
   ]
 };
@@ -152,7 +153,7 @@ RESOURCES["appliance-units"] = {
     { key: "typeId", row: "type_id", label: "Appliance", type: "select", lookup: "appliance-types", required: true },
     { key: "serialNumber", row: "serial_number", label: "Serial number", type: "text", required: true },
     { key: "status", row: "status", label: "Status", type: "select", options: [["in_stock", "In stock"], ["faulty", "Faulty"], ["retired", "Retired"]], default: "in_stock", help: "Sold is set by recording a sale." },
-    { key: "stationId", row: "station_id", label: "Stocked at", type: "select", lookup: "beverly-stations", help: "A unit can only be sold to a customer at this station. Change it when the stock moves." },
+    { key: "stationId", row: "station_id", label: "Stocked at", type: "select", lookup: "beverly-stations", help: "A unit can only be sold to a customer at this station. Once set, move it under Stock → Operations." },
     { key: "notes", row: "notes", label: "Notes", type: "text" }
   ]
 };

@@ -106,6 +106,16 @@ export function formatPueDate(value) {
 }
 
 export const pueApi = {
+  // Appliance stock operations and management view.
+  async opsGet(path) {
+    return request("GET", path);
+  },
+  async opsPost(path, body) {
+    return request("POST", path, body);
+  },
+  async opsPatch(path, body) {
+    return request("PATCH", path, body);
+  },
   async getStaffProfile() {
     return request("GET", "/staff-profile");
   },

@@ -207,6 +207,14 @@
               <strong>{{ sell.customer.full_name }}</strong><br />{{ sell.customer.phone ?? 'No phone on account' }}<template v-if="sell.customer.email"> · {{ sell.customer.email }}</template><br />Station: {{ sell.customer.station_id ?? 'Not set on account' }}<br />{{ sell.customer.meters.length ? `Meter${sell.customer.meters.length > 1 ? 's' : ''}: ${sell.customer.meters.join(', ')}` : 'No meter under this customer account' }}
               <button type="button" class="swap-link" @click="clearCustomer">Change</button>
             </p>
+            <div v-if="sell.customer" class="asale-risk" role="status" data-testid="asale-risk">
+              <p v-if="riskError" class="reg-help">Risk check unavailable: {{ riskError }}</p>
+              <p v-else-if="!risk" class="reg-help">Checking repayment and electricity history…</p>
+              <template v-else>
+                <span :class="['reg-badge', { 'reg-badge--lost': risk.level === 'high' }]">{{ riskLabels[risk.level] }}</span>
+                <ul class="reg-help"><li v-for="reason in risk.reasons" :key="reason">{{ reason }}</li></ul>
+              </template>
+            </div>
           </div>
           <div v-if="sell.customer" class="reg-field">
             <label class="reg-label" for="asale-contact-phone">Appliance contact phone (optional)</label>
@@ -223,13 +231,15 @@
         </div>
 
         <div v-else-if="sellStep === 2">
+          <SerialScanner testid="asale" @scan="onSerialScanned" />
+          <p v-if="scanProblem" class="reg-help" role="alert" data-testid="asale-scan-problem">{{ scanProblem }}</p>
           <div class="reg-field">
             <label class="reg-label" for="asale-unit">Appliance unit <span class="reg-req" aria-hidden="true">*</span></label>
             <select id="asale-unit" v-model="sell.applianceId" class="reg-input" data-testid="asale-unit" @change="onUnitChosen">
               <option value="">Choose…</option>
               <option v-for="u in unitChoices" :key="u.id" :value="u.id">{{ u.label }}</option>
             </select>
-            <p v-if="!unitChoices.length" class="reg-help" data-testid="asale-no-stock">No units are stocked at station {{ sell.customer?.station_id ?? 'for this customer' }}. Under Appliance units, set or move a unit's “Stocked at” station.</p>
+            <p v-if="!unitChoices.length" class="reg-help" data-testid="asale-no-stock">No units are stocked at station {{ sell.customer?.station_id ?? 'for this customer' }}. Under Appliance units, set a unit's “Stocked at” station, or transfer one here under Stock → Operations.</p>
           </div>
 
           <div class="reg-field">
@@ -497,9 +507,11 @@
           </div>
 
           <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
+            <SerialScanner testid="aend" label="Scan returned unit" @scan="checkReturned" />
+            <p v-if="returnCheck" class="reg-help" role="status" data-testid="aend-scan-result">{{ returnCheck }}</p>
             <label class="reg-label" for="aend-outcome">End this sale</label>
             <select id="aend-outcome" v-model="end.outcome" class="reg-input" data-testid="aend-outcome">
-              <option value="repossessed">Repossessed (unit returns to stock)</option>
+              <option value="repossessed">Repossessed (unit waits for inspection)</option>
               <option value="cancelled">Cancelled (unit returns to stock)</option>
             </select>
             <input v-model="end.reason" class="reg-input" style="margin-top: 8px" placeholder="Reason" autocomplete="off" data-testid="aend-reason" />
@@ -522,6 +534,7 @@ import { usePueAppliancesStore } from "../stores/pue-appliances-store.js";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { vDialogFocus } from "../services/dialog-focus.js";
+import SerialScanner from "./SerialScanner.vue";
 import { formatPueDate, minorFromNaira, nairaFromMinor, pueApi } from "../services/pue-api.js";
 import { recordLabel } from "../services/registry-config.js";
 
@@ -645,6 +658,38 @@ function onSellFormSubmit() {
 function onCustomerSearch() {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => store.searchCustomers(customerQuery.value), 300);
+}
+const risk = ref(null);
+const riskError = ref("");
+const riskLabels = { low: "Low risk", medium: "Medium risk", high: "High risk", unknown: "Not enough history" };
+const scanProblem = ref("");
+const returnCheck = ref("");
+let riskRequest = 0;
+// Advice for the attendant; it never blocks the sale. A late answer for another customer or meter is dropped.
+watch(() => [sell.customer?.id, sell.meterId], async ([customerId, meterId]) => {
+  const current = ++riskRequest;
+  risk.value = null;
+  riskError.value = "";
+  if (!customerId) return;
+  try {
+    const params = new URLSearchParams({ customerId, ...(meterId ? { meterId } : {}) });
+    const answer = (await pueApi.opsGet(`/appliance-customer-risk?${params}`)).risk;
+    if (current === riskRequest) risk.value = answer;
+  } catch (failure) {
+    if (current === riskRequest) riskError.value = failure.message;
+  }
+});
+function onSerialScanned(code) {
+  const match = (registry.options["appliance-units"] ?? []).find((u) => u.serial_number.toUpperCase() === code.toUpperCase());
+  scanProblem.value = "";
+  if (match && unitChoices.value.some((u) => u.id === match.id)) { sell.applianceId = match.id; onUnitChosen(); return; }
+  scanProblem.value = match ? `Unit ${code} is not in stock at this customer's station.` : `No unit has serial ${code}.`;
+}
+function checkReturned(code) {
+  const expected = detail.value?.pue_appliances?.serial_number;
+  returnCheck.value = expected && expected.toUpperCase() === code.toUpperCase()
+    ? `Serial ${code} matches this sale.`
+    : `Serial ${code} does not match this sale's unit (${expected ?? "unknown"}).`;
 }
 function pickCustomer(customer) {
   sell.customer = customer;
@@ -885,6 +930,7 @@ async function openDetail(id, section = "Overview") {
   detailError.value = "";
   problems.value = [];
   Object.assign(end, { id, outcome: "repossessed", reason: "" });
+  returnCheck.value = "";
   mode.value = "detail";
   try { detail.value = await store.getSale(id); } catch (failure) { detailError.value = failure.message; }
 }
@@ -1026,6 +1072,7 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); cle
 </script>
 
 <style scoped>
+.asale-risk ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .sales-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
 .sales-filters > .reg-search { max-width: none; min-width: 0; width: 100%; }
 .sale-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }

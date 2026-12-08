@@ -1,3 +1,4 @@
+import { sendApplianceWeeklySummary } from './services/pue-management.js';
 import { deliverApplianceSaleNotices } from './services/pue-appliance-notices.js';
 import { Worker } from 'bullmq';
 import { closeQueues, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
@@ -28,6 +29,7 @@ const schedules = [
     { name: 'webhook-retention', pattern: '20 4 * * *' },
     { name: 'appliance-notices', pattern: '*/5 * * * *' },
     { name: 'appliance-overdue', pattern: '15 6 * * *' },
+    { name: 'appliance-weekly-summary', pattern: '30 6 * * 1' },
 ] as const;
 
 async function processMaintenance(name: string): Promise<void> {
@@ -43,6 +45,7 @@ async function processMaintenance(name: string): Promise<void> {
         case 'webhook-retention': await purgeExpiredWebhookPayloads(); return;
         case 'appliance-notices': return deliverApplianceSaleNotices();
         case 'appliance-overdue': return sweepApplianceOverdues();
+        case 'appliance-weekly-summary': return sendApplianceWeeklySummary();
         default: throw new Error(`Unknown maintenance job: ${name}`);
     }
 }

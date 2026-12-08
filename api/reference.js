@@ -1076,7 +1076,8 @@ const walletMaintenanceTasks = new Set([
   "refund-expiry",
   "webhook-retention",
   "appliance-notices",
-  "appliance-overdue"
+  "appliance-overdue",
+  "appliance-weekly-summary"
 ]);
 
 async function runWalletMaintenance(task) {
@@ -1102,6 +1103,10 @@ async function runWalletMaintenance(task) {
       return service.purgeExpiredWebhookPayloads();
     }
     case "appliance-overdue": return scheduler.sweepApplianceOverdues();
+    case "appliance-weekly-summary": {
+      const service = await import("../backend/wallet/dist/services/pue-management.js");
+      return service.sendApplianceWeeklySummary();
+    }
     case "appliance-notices": {
       const service = await import("../backend/wallet/dist/services/pue-appliance-notices.js");
       return service.deliverApplianceSaleNotices();

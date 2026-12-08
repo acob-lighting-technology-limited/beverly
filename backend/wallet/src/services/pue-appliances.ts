@@ -28,6 +28,7 @@ export const emailAddress = z.string().trim().toLowerCase().max(254).pipe(z.emai
 const typeBase = z.object({
     name: text(2, 120), category: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).optional(),
     defaultPriceMinor: money.nullable().optional(), active: z.boolean().optional(), notes: optionalText(500),
+    warrantyMonths: z.number().int().min(0).max(120).nullable().optional(),
 });
 const unitBase = z.object({
     typeId: uuid, serialNumber: text(3, 64), siteId: uuid.nullable().optional(),
@@ -100,6 +101,12 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 stock_station_mismatch: ['This unit is not stocked at the customer’s station. Move the stock there first.', 409],
                 invalid_deposit: ['Enter a deposit above zero and below the price.', 400],
                 invalid_first_due: ['The month 2 repayment date must be after today.', 400],
+                unit_not_transferable: ['Only a unit in stock or faulty at a station can be moved.', 409],
+                unit_has_no_station: ['Set where this unit is stocked before moving it.', 409],
+                same_station: ['The unit is already at that station.', 409],
+                transfer_not_open: ['That transfer was already received or cancelled.', 409],
+                unit_not_in_inspection: ['That unit is not waiting for inspection.', 409],
+                open_faults: ['Resolve the open faults on this unit before passing it, or send it for repair.', 409],
                 instalments_required: ['Select at least one repayment month.', 400],
                 invalid_instalments: ['One or more selected months are already paid or do not belong to this sale.', 409],
             };
@@ -156,8 +163,8 @@ export async function applianceStockSummary() {
         if (error) throw mapDbError(error);
         return total ?? 0;
     };
-    const [total, inStock, sold, faulty, retired] = await Promise.all([count(), count('in_stock'), count('sold'), count('faulty'), count('retired')]);
-    return { total, inStock, sold, faulty, retired };
+    const [total, inStock, sold, faulty, retired, inTransit, inspection] = await Promise.all([count(), count('in_stock'), count('sold'), count('faulty'), count('retired'), count('in_transit'), count('inspection')]);
+    return { total, inStock, sold, faulty, retired, inTransit, inspection };
 }
 
 export async function createApplianceResource(resource: ApplianceResource, body: unknown, actorId: string) {
@@ -184,13 +191,31 @@ export async function importApplianceUnits(body: unknown, actorId: string) {
     return { imported: data?.length ?? 0, items: data ?? [] };
 }
 
+/** Stock moves and inspections have their own recorded steps; a plain edit cannot skip them. */
+export function assertUnitEdit(unit: { status: string; station_id: string | null }, input: Record<string, unknown>) {
+    if ('stationId' in input && unit.station_id && input.stationId !== unit.station_id) {
+        throw new PueApplianceError('use_transfer', 'Move stock with a station transfer, so dispatch and receipt are recorded.', 409);
+    }
+    if ('status' in input && input.status !== unit.status && ['sold', 'in_transit', 'inspection'].includes(unit.status)) {
+        throw new PueApplianceError('status_locked', 'This unit’s status changes through its sale, transfer or inspection.', 409);
+    }
+}
+
 export async function updateApplianceResource(resource: ApplianceResource, id: string, body: unknown) {
     const cfg = APPLIANCE_RESOURCES[resource];
     if (resource === 'categories') z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).parse(id);
     else uuid.parse(id);
     const input = cfg.update.parse(body) as Record<string, unknown>;
     if (resource === 'units') await requireKnownStations([input]);
-    const { data, error } = await adminClient.from(cfg.table).update(toRow(input)).eq(resource === 'categories' ? 'key' : 'id', id).select('*').maybeSingle();
+    let write = adminClient.from(cfg.table).update(toRow(input)).eq(resource === 'categories' ? 'key' : 'id', id);
+    if (resource === 'units' && ('status' in input || 'stationId' in input)) {
+        const { data: unit, error: unitError } = await adminClient.from('pue_appliances').select('status, station_id').eq('id', id).maybeSingle();
+        if (unitError) throw mapDbError(unitError);
+        if (!unit) throw new PueApplianceError('not_found', 'Record not found.', 404);
+        assertUnitEdit(unit, input);
+        write = write.eq('status', unit.status);
+    }
+    const { data, error } = await write.select('*').maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
     return resource === 'categories' ? { ...data, id: data.key } : data;
@@ -459,7 +484,7 @@ export async function requestMeterAction(saleId: string, body: unknown, actorId:
 
 // ── Faults ──────────────────────────────────────────────────────────────────────────────────────
 export const faultCreateSchema = z.object({ applianceId: uuid, summary: text(3, 300), severity: z.enum(['low', 'medium', 'high']).default('medium') }).strict();
-export const faultUpdateSchema = z.object({ status: z.enum(['open', 'in_progress', 'resolved']), resolution: optionalText(500) }).strict()
+export const faultUpdateSchema = z.object({ status: z.enum(['open', 'in_progress', 'resolved']), resolution: optionalText(500), assignedTo: z.string().max(64).nullable().optional() }).strict()
     .refine((v) => v.status !== 'resolved' || Boolean(v.resolution), { message: 'Say how the fault was resolved.', path: ['resolution'] });
 
 export async function listFaults(opts: { limit: number; offset: number; status?: string }) {
@@ -479,11 +504,14 @@ export async function createFault(body: unknown, actorId: string) {
     return data;
 }
 
-export async function updateFault(id: string, body: unknown) {
+export async function updateFault(id: string, body: unknown, technicians: { id: string; name: string }[] = []) {
     uuid.parse(id);
     const input = faultUpdateSchema.parse(body);
+    const technician = input.assignedTo ? technicians.find((t) => t.id === input.assignedTo) : null;
+    if (input.assignedTo && !technician) throw new PueApplianceError('unknown_technician', 'Choose a staff member to assign.', 400);
+    const assignment = input.assignedTo === undefined ? {} : { assigned_to: input.assignedTo, assigned_name: technician?.name ?? null };
     const { data, error } = await adminClient.from('pue_appliance_faults')
-        .update({ status: input.status, resolution: input.status === 'resolved' ? input.resolution : null, resolved_at: input.status === 'resolved' ? new Date().toISOString() : null })
+        .update({ ...assignment, status: input.status, resolution: input.status === 'resolved' ? input.resolution : null, resolved_at: input.status === 'resolved' ? new Date().toISOString() : null })
         .eq('id', id).select('*').maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
