@@ -7,8 +7,8 @@
       </div>
     </header>
 
-    <div class="reg-tabs" role="group" aria-label="Delivery stage">
-      <button v-for="t in TABS" :key="t.key" type="button" class="reg-tab" :aria-pressed="tab === t.key" :data-testid="`deployments-tab-${t.key}`" @click="show(t.key)">{{ t.label }}<span v-if="counts" class="reg-tab-count">{{ counts[t.key] }}</span></button>
+    <div class="dep-pipeline" role="group" aria-label="Delivery stage">
+      <button v-for="t in TABS" :key="t.key" type="button" class="dep-stage" :aria-pressed="tab === t.key" :data-testid="`deployments-tab-${t.key}`" @click="show(t.key)"><span class="dep-step">{{ t.step }}</span><strong class="dep-count">{{ counts ? counts[t.key] : '–' }}</strong><span class="dep-label">{{ t.label }}</span></button>
     </div>
 
     <p v-if="notice" class="reg-toast" role="status" data-testid="deployments-toast">{{ notice }}</p>
@@ -19,12 +19,12 @@
         <thead><tr><th scope="col">Customer</th><th scope="col">Appliance</th><th scope="col">Paid</th><th scope="col">{{ tab === 'deployed' ? 'Received' : 'Waiting' }}</th><th scope="col">Assigned</th><th scope="col"><span class="reg-sr">Actions</span></th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.id" :data-testid="`deployments-row-${item.id}`">
-            <td>{{ item.customers?.full_name ?? 'Unnamed customer' }}<small class="reg-sub">{{ item.contact_phone ?? item.customers?.phone ?? 'No phone' }} · {{ item.station_id }}</small></td>
+            <td><div class="reg-person"><span class="reg-avatar" aria-hidden="true">{{ initials(item.customers?.full_name) }}</span><div><strong>{{ item.customers?.full_name ?? 'Unnamed customer' }}</strong><small class="reg-sub">{{ item.contact_phone ?? item.customers?.phone ?? 'No phone' }} · {{ item.station_id }}</small></div></div></td>
             <td>{{ item.pue_appliances?.pue_appliance_types?.name }}<small class="reg-sub">{{ item.pue_appliances?.serial_number }}</small></td>
-            <td>{{ nairaFromMinor(item.paidMinor) }}<small class="reg-sub">of {{ nairaFromMinor(item.total_minor) }}</small></td>
+            <td>{{ nairaFromMinor(item.paidMinor) }}<small class="reg-sub">of {{ nairaFromMinor(item.total_minor) }}</small><progress v-if="item.total_minor > 0" class="reg-meter" :max="item.total_minor" :value="item.paidMinor" aria-label="Share paid" /></td>
             <td v-if="tab === 'deployed'">{{ formatPueDate(item.deployed_on) }}<small class="reg-sub">by {{ item.received_by }}</small></td>
             <td v-else>
-              {{ waitingDays(item) }} days
+              {{ waitingDays(item) }} {{ waitingDays(item) === 1 ? 'day' : 'days' }}
               <small v-if="item.scheduled_for" class="reg-sub">Due {{ formatPueDate(item.scheduled_for) }}</small>
               <small v-if="lastFailure(item)" class="reg-sub">Last attempt failed: {{ lastFailure(item) }}</small>
             </td>
@@ -69,6 +69,7 @@
 </template>
 
 <script setup>
+import { initials } from "../services/initials.js";
 /** Delivery queue for sold appliances. Only the fields for the chosen step are shown. */
 import { computed, onMounted, reactive, ref } from "vue";
 import SerialScanner from "./SerialScanner.vue";
@@ -79,7 +80,7 @@ import { usePueOperationsStore } from "../stores/pue-operations-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { formatPueDate, nairaFromMinor } from "../services/pue-api.js";
 
-const TABS = [{ key: "pending", label: "Awaiting" }, { key: "scheduled", label: "Scheduled" }, { key: "dispatched", label: "Out for delivery" }, { key: "deployed", label: "Received" }, { key: "unrecorded", label: "Not recorded" }];
+const TABS = [{ key: "pending", step: "Step 1", label: "Awaiting" }, { key: "scheduled", step: "Step 2", label: "Scheduled" }, { key: "dispatched", step: "Step 3", label: "Out for delivery" }, { key: "deployed", step: "Step 4", label: "Received" }, { key: "unrecorded", step: "Older sales", label: "Not recorded" }];
 
 const EMPTY = { pending: "No sales are waiting for delivery", scheduled: "No deliveries are scheduled", dispatched: "Nothing is out for delivery", deployed: "No deliveries recorded yet", unrecorded: "Every sale has a delivery record" };
 
@@ -143,3 +144,18 @@ async function save() {
 onMounted(() => Promise.all([show("pending"), ops.load("staff", "/appliance-technicians")]));
 </script>
 
+
+<style scoped>
+.dep-pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+.dep-stage { display: grid; gap: 4px; justify-items: start; padding: 14px 16px; border: 1px solid var(--surface-border); border-radius: var(--acob-radius-md); background: var(--acob-surface); color: var(--acob-text); font: inherit; text-align: start; cursor: pointer; }
+.dep-stage:hover { border-color: var(--acob-line-strong); }
+.dep-stage[aria-pressed="true"] { border-color: var(--gel-mid); background: color-mix(in srgb, var(--gel-mid) 16%, var(--surface-bg)); box-shadow: inset 0 -3px 0 var(--gel-mid); }
+.dep-step { color: var(--acob-muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.dep-count { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.dep-label { font-size: 14px; font-weight: 650; }
+@media (max-width: 760px) {
+  .dep-pipeline { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 40%; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+  .dep-stage { padding: 10px 12px; }
+  .dep-count { font-size: 22px; }
+}
+</style>

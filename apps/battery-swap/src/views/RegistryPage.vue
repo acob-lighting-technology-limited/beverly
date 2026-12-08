@@ -110,8 +110,16 @@
           <label :for="`field-${field.key}`" class="reg-label">
             {{ field.label }}<span v-if="field.required" class="reg-req" aria-hidden="true"> *</span>
           </label>
+          <input
+            v-if="field.key === 'status' && statusLocked"
+            :id="`field-${field.key}`"
+            :value="statusText(form.status)"
+            class="reg-input"
+            disabled
+            :data-testid="`field-${field.key}`"
+          />
           <select
-            v-if="field.type === 'select'"
+            v-else-if="field.type === 'select'"
             :id="`field-${field.key}`"
             v-model="form[field.key]"
             class="reg-input"
@@ -137,7 +145,8 @@
             :data-testid="`field-${field.key}`"
             autocomplete="off"
           />
-          <p v-if="field.help" class="reg-help">{{ field.help }}</p>
+          <p v-if="field.key === 'status' && statusLocked" class="reg-help">Locked. It changes through the sale, transfer or inspection.</p>
+          <p v-else-if="field.help" class="reg-help">{{ field.help }}</p>
         </div>
 
         <div v-if="resource === 'appliance-types'" class="reg-field">
@@ -299,6 +308,8 @@ const importSaving = ref(false);
 
 const formOpen = ref(false);
 const editingId = ref(null);
+// A sold, in-transit or inspection unit's status is not editable and is not sent.
+const statusLocked = computed(() => resource.value === "appliance-units" && Boolean(editingId.value) && ["sold", "in_transit", "inspection"].includes(form.status));
 const form = reactive({});
 const problems = ref([]);
 const saving = ref(false);
@@ -400,7 +411,9 @@ async function submit() {
   if (problems.value.length) return;
   saving.value = true;
   try {
-    await store.save(resource.value, formToBody(config.value, form, { editing: Boolean(editingId.value) }), editingId.value);
+    const body = formToBody(config.value, form, { editing: Boolean(editingId.value) });
+    if (statusLocked.value) delete body.status;
+    await store.save(resource.value, body, editingId.value);
     closeForm();
     flash(`${config.value.singular[0].toUpperCase()}${config.value.singular.slice(1)} saved.`);
     await reload();
@@ -445,7 +458,8 @@ onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(toastTimer); });
   .stock-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .stock-filters .reg-search { grid-column: 1 / -1; }
 }
-.reg-stock-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.reg-stock-strip span { padding: 8px 12px; border: 1px solid var(--acob-line); border-radius: 999px; background: var(--acob-surface); font-size: 13px; }
-.reg-stock-strip b { font-variant-numeric: tabular-nums; }
+.reg-stock-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 10px; margin-bottom: 14px; }
+.reg-stock-strip span { padding: 12px 14px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); background: var(--acob-surface); color: var(--acob-muted); font-size: 13px; font-weight: 600; }
+.reg-stock-strip b { display: block; margin-bottom: 2px; color: var(--acob-text); font-size: 24px; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .reg-stock-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>

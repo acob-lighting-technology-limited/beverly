@@ -140,6 +140,20 @@ select.reg-input, textarea.reg-input { border-radius: var(--acob-radius-md); }
 
 .reg-table td { vertical-align: middle; font-variant-numeric: tabular-nums; }
 
+.reg-table thead th { background: color-mix(in srgb, var(--acob-text) 4%, transparent); }
+
+/* Customer: initials beside the name */
+.reg-person { display: flex; align-items: center; gap: 12px; text-align: start; }
+.reg-person > div { min-width: 0; }
+.reg-person strong { display: block; font-weight: 700; }
+.reg-avatar { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: color-mix(in srgb, var(--gel-mid) 18%, transparent); border: 1px solid color-mix(in srgb, var(--gel-mid) 40%, transparent); color: var(--acob-text); font-size: 13px; font-weight: 750; }
+
+/* How much of a price has been paid */
+.reg-meter { display: block; width: 100%; max-width: 120px; height: 6px; margin-top: 6px; border: 0; border-radius: 999px; overflow: hidden; background: var(--acob-chip); appearance: none; -webkit-appearance: none; }
+.reg-meter::-webkit-progress-bar { background: var(--acob-chip); }
+.reg-meter::-webkit-progress-value { background: var(--gel-mid); border-radius: 999px; }
+.reg-meter::-moz-progress-bar { background: var(--gel-mid); border-radius: 999px; }
+
 .reg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
 @media (max-width: 640px) {

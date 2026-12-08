@@ -102,6 +102,7 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 invalid_deposit: ['Enter a deposit above zero and below the price.', 400],
                 invalid_first_due: ['The month 2 repayment date must be after today.', 400],
                 unit_not_transferable: ['Only a unit in stock or faulty at a station can be moved.', 409],
+                unit_has_open_sale: ['This unit has a sale on it, so it stays Sold. Cancel or repossess the sale to release it.', 409],
                 unit_has_no_station: ['Set where this unit is stocked before moving it.', 409],
                 same_station: ['The unit is already at that station.', 409],
                 transfer_not_open: ['That transfer was already received or cancelled.', 409],

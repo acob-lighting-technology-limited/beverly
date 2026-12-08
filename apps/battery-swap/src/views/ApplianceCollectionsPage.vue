@@ -20,7 +20,7 @@
         <thead><tr><th scope="col">Customer</th><th scope="col">Overdue</th><th scope="col">Stage</th><th scope="col">Next step by</th><th scope="col">Status</th><th scope="col">Assigned</th><th scope="col"><span class="reg-sr">Actions</span></th></tr></thead>
         <tbody>
           <tr v-for="item in rows" :key="item.id" :data-testid="`collections-row-${item.id}`">
-            <td>{{ item.pue_appliance_sales?.customers?.full_name ?? 'Unnamed customer' }}<small class="reg-sub">{{ item.pue_appliance_sales?.contact_phone ?? item.pue_appliance_sales?.customers?.phone ?? 'No phone' }} · {{ item.pue_appliance_sales?.pue_appliances?.serial_number }}</small></td>
+            <td><div class="reg-person"><span class="reg-avatar" aria-hidden="true">{{ initials(item.pue_appliance_sales?.customers?.full_name) }}</span><div><strong>{{ item.pue_appliance_sales?.customers?.full_name ?? 'Unnamed customer' }}</strong><small class="reg-sub">{{ item.pue_appliance_sales?.contact_phone ?? item.pue_appliance_sales?.customers?.phone ?? 'No phone' }} · {{ item.pue_appliance_sales?.pue_appliances?.serial_number }}</small></div></div></td>
             <td>{{ nairaFromMinor(item.overdueMinor) }}</td>
             <td>{{ stageLabel(item.stage) }}</td>
             <td>{{ item.stage_due_on ? formatPueDate(item.stage_due_on) : 'Decision needed' }}</td>
@@ -80,6 +80,7 @@
 </template>
 
 <script setup>
+import { initials } from "../services/initials.js";
 /** Escalation queue for overdue appliance plans. */
 import { computed, onMounted, reactive, ref } from "vue";
 import RegState from "./RegState.vue";

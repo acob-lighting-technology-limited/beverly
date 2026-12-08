@@ -63,15 +63,17 @@
           <tbody v-else>
             <tr v-for="sale in store.sales.items" :key="sale.id" :data-testid="'asale-row-' + sale.id">
               <td class="sale-cell--customer">
+                <div class="reg-person"><span class="reg-avatar" aria-hidden="true">{{ initials(sale.customers?.full_name) }}</span><div>
                 <strong>{{ sale.customers?.full_name ?? 'Customer unavailable' }}</strong>
                 <small v-if="sale.customers?.phone || sale.meter_id || sale.station_id" class="sale-secondary">{{ [sale.customers?.phone, sale.meter_id ? 'Meter ' + sale.meter_id : '', sale.station_id ? 'Station ' + sale.station_id : ''].filter(Boolean).join(' · ') }}</small>
+                </div></div>
               </td>
               <td class="sale-cell--appliance">
                 <span>{{ sale.pue_appliances?.pue_appliance_types?.name ?? 'Appliance unavailable' }}</span>
                 <small v-if="sale.pue_appliances?.serial_number" class="sale-secondary">{{ sale.pue_appliances.serial_number }}</small>
               </td>
               <td class="sale-cell--price"><span class="sale-mobile-label">Price</span>{{ nairaFromMinor(sale.total_minor) }}</td>
-              <td class="sale-cell--paid"><span class="sale-mobile-label">Paid</span>{{ nairaFromMinor(sale.paidMinor) }}</td>
+              <td class="sale-cell--paid"><span class="sale-mobile-label">Paid</span>{{ nairaFromMinor(sale.paidMinor) }}<progress v-if="sale.total_minor > 0" class="reg-meter" :max="sale.total_minor" :value="sale.paidMinor" :aria-label="Math.round((sale.paidMinor / sale.total_minor) * 100) + '% paid'" /></td>
               <td class="sale-cell--balance">
                 <span class="sale-mobile-label">Balance</span><strong>{{ nairaFromMinor(sale.balanceMinor) }}</strong>
                 <small v-if="repayments && sale.status === 'active' && overdueBalance(sale)" class="sale-secondary app-overdue">{{ nairaFromMinor(overdueBalance(sale)) }} overdue</small>
@@ -536,6 +538,7 @@
 </template>
 
 <script setup>
+import { initials } from "../services/initials.js";
 /** Appliance sales: who bought which unit, what they have paid, what they owe. Server data only. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
