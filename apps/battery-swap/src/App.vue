@@ -9,7 +9,7 @@
     </div>
 
     <!-- Portal layout: floating glass rail, glass section tabs, the shared Beverly account menu -->
-    <div v-else class="app">
+    <div v-else class="app" :class="{ compact: route.path.startsWith('/appliance') }">
       <a class="skip" href="#main">Skip to content</a>
 
       <header class="tbar">
