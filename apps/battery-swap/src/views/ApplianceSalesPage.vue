@@ -303,60 +303,66 @@
     <!-- Record payment -->
     <div v-if="mode === 'pay'" class="reg-overlay" @click.self="close" @keydown.esc="close">
       <form v-dialog-focus tabindex="-1" class="reg-dialog repayment-dialog" role="dialog" aria-modal="true" aria-labelledby="apay-title" data-testid="asale-pay-form" novalidate @submit.prevent="submitPay">
-        <h2 id="apay-title" class="reg-dialog-title">Record a payment</h2>
+        <h2 id="apay-title" class="reg-dialog-title">Take a payment</h2>
+
+        <!-- 1. What is being paid -->
         <template v-if="pay.scheduled">
-        <p class="reg-help">Select the exact months being paid. Paying early settles those months without changing the agreed contract price.</p>
-        <div class="app-instalments" data-testid="apay-instalments">
-          <div v-for="item in pay.instalments" :key="item.id" class="app-month" :class="{ 'is-selected': pay.instalmentIds.includes(item.id) }">
-            <label v-if="item.status === 'scheduled'" class="app-month-body">
-              <span><input v-model="pay.instalmentIds" type="checkbox" :value="item.id" :disabled="saving || !!pay.checkout" :data-testid="`apay-month-${item.instalment_number}`" /> Month {{ item.instalment_number }}</span>
-              <strong>{{ nairaFromMinor(item.amount_minor - item.paid_minor) }}</strong>
-              <small>{{ formatDue(item) }}</small>
-            </label>
-            <details v-else class="app-month-body" :data-testid="`apay-month-detail-${item.instalment_number}`">
-              <summary>Month {{ item.instalment_number }} · {{ item.status === 'paid' ? 'Paid' : item.status }}</summary>
-              <strong>{{ nairaFromMinor(item.paid_minor) }}</strong>
-              <p v-if="item.paid_at">Paid {{ new Date(item.paid_at).toLocaleString('en-GB', { timeZone: 'Africa/Lagos' }) }}</p>
-              <p v-for="payment in pay.payments.filter((entry) => entry.pue_appliance_payment_allocations?.some((allocation) => allocation.instalment_id === item.id))" :key="payment.id">
+          <div class="app-instalments" data-testid="apay-instalments">
+            <div v-for="item in unpaidMonths" :key="item.id" class="app-month" :class="{ 'is-selected': pay.instalmentIds.includes(item.id) }">
+              <label class="app-month-body">
+                <span><input v-model="pay.instalmentIds" type="checkbox" :value="item.id" :disabled="saving || !!pay.checkout" :data-testid="`apay-month-${item.instalment_number}`" /> Month {{ item.instalment_number }}</span>
+                <strong>{{ nairaFromMinor(item.amount_minor - item.paid_minor) }}</strong>
+                <small>{{ formatDue(item) }}</small>
+              </label>
+            </div>
+          </div>
+          <details v-if="settledMonths.length" class="apay-settled" data-testid="apay-settled">
+            <summary>Already paid ({{ settledMonths.length }})</summary>
+            <div v-for="item in settledMonths" :key="item.id" :data-testid="`apay-month-detail-${item.instalment_number}`">
+              <p>Month {{ item.instalment_number }} · {{ item.status === 'paid' ? 'Paid' : item.status }} · {{ nairaFromMinor(item.paid_minor) }}<template v-if="item.paid_at"> · {{ new Date(item.paid_at).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos' }) }}</template></p>
+              <p v-for="payment in pay.payments.filter((entry) => entry.pue_appliance_payment_allocations?.some((allocation) => allocation.instalment_id === item.id))" :key="payment.id" class="reg-help">
                 {{ payment.method }}<template v-if="payment.reference"> · {{ payment.reference }}</template>
                 <a v-if="payment.receiptUrl" :href="payment.receiptUrl" target="_blank" rel="noopener noreferrer">View receipt</a>
               </p>
-            </details>
+            </div>
+          </details>
+        </template>
+        <p class="apay-total" aria-live="polite" data-testid="apay-total">Amount to pay: <strong>{{ nairaFromMinor(pay.scheduled ? selectedPaymentMinor : pay.balanceMinor) }}</strong></p>
+
+        <!-- 2. How it is paid. Nothing else shows until one is chosen. -->
+        <fieldset v-if="!pay.checkout" class="apay-methods">
+          <legend class="reg-label">How is the customer paying?</legend>
+          <label v-for="[value, label] in payMethods" :key="value" class="apay-method" :class="{ 'is-selected': pay.method === value }">
+            <input type="radio" name="apay-method" :value="value" :checked="pay.method === value" :disabled="saving" :data-testid="`apay-method-${value}`" @change="chooseMethod(value)" /> {{ label }}
+          </label>
+        </fieldset>
+        <p v-if="pay.manualEnabled === false" class="reg-help" data-testid="apay-manual-disabled">Cash, transfer and POS are turned off.</p>
+
+        <!-- 3. Fields for the chosen method only -->
+        <template v-if="isManual">
+          <div v-if="pay.method !== 'cash'" class="reg-field">
+            <label class="reg-label" for="apay-ref">{{ pay.method === 'pos' ? 'POS slip number' : 'Transfer reference' }}</label>
+            <input id="apay-ref" v-model="pay.reference" class="reg-input" autocomplete="off" data-testid="apay-ref" />
           </div>
-        </div>
+          <div class="reg-field"><label class="reg-label" for="apay-receipt">Receipt photo or PDF (optional)</label><input id="apay-receipt" :key="pay.method" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="reg-input" data-testid="apay-receipt" @change="pay.receipt = $event.target.files?.[0] ?? null" /></div>
+          <div class="reg-field"><label class="reg-label" for="apay-note">Note (optional)</label><input id="apay-note" v-model="pay.note" class="reg-input" maxlength="300" data-testid="apay-note" /></div>
         </template>
-        <p v-if="pay.manualEnabled === false" class="reg-help" data-testid="apay-manual-disabled">{{ pay.scheduled ? 'Manual repayments are turned off. Select months to pay with Paystack.' : 'Manual repayments are turned off. Select the balance to pay with Paystack.' }}</p>
-        <label v-if="!pay.scheduled" class="app-month app-month-body">
-          <span><input v-model="pay.balanceSelected" type="checkbox" :disabled="saving" data-testid="apay-full-balance" /> Pay outstanding balance</span>
-          <strong>{{ nairaFromMinor(pay.balanceMinor) }}</strong>
-        </label>
-        <template v-if="pay.manualEnabled === true">
-        <div class="reg-field">
-          <label class="reg-label" for="apay-method">Paid by</label>
-          <select id="apay-method" v-model="pay.method" class="reg-input" data-testid="apay-method">
-            <option v-for="[value, label] in METHODS" :key="value" :value="value">{{ label }}</option>
-          </select>
-        </div>
-        <div class="reg-field"><label class="reg-label" for="apay-receipt">Payment receipt</label><input id="apay-receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="reg-input" data-testid="apay-receipt" @change="pay.receipt = $event.target.files?.[0] ?? null" /><p class="reg-help">JPG, PNG, WebP or PDF, up to 5 MB.</p></div>
-        <div class="reg-field"><label class="reg-label" for="apay-note">Note</label><input id="apay-note" v-model="pay.note" class="reg-input" maxlength="300" data-testid="apay-note" /></div>
-        <div class="reg-field">
-          <label class="reg-label" for="apay-ref">Reference</label>
-          <input id="apay-ref" v-model="pay.reference" class="reg-input" autocomplete="off" placeholder="Transfer or receipt number" data-testid="apay-ref" />
-        </div>
+        <template v-else-if="pay.method === 'paystack' && !pay.checkout">
+          <div class="reg-field">
+            <label class="reg-label" for="apay-channel">Paystack option</label>
+            <select id="apay-channel" v-model="pay.channel" class="reg-input" data-testid="apay-channel">
+              <option value="">Online checkout (card, bank)</option>
+              <option value="ussd">USSD code (GTBank 737)</option>
+              <option value="bank_transfer">Transfer to a one-time account</option>
+            </select>
+          </div>
+          <div v-if="!pay.accountEmail" class="reg-field">
+            <label class="reg-label" for="apay-email">Customer email (optional)</label>
+            <input id="apay-email" v-model.trim="pay.email" type="email" autocomplete="off" maxlength="254" class="reg-input" aria-describedby="apay-email-help" data-testid="apay-email" />
+            <p id="apay-email-help" class="reg-help">{{ pay.phone ? `Left blank, the phone number ${pay.phone} is used.` : 'No phone number is on record, so enter an email.' }}</p>
+          </div>
         </template>
-        <div v-if="!pay.checkout && !pay.accountEmail" class="reg-field">
-          <label class="reg-label" for="apay-email">Customer email for Paystack (optional)</label>
-          <input id="apay-email" v-model.trim="pay.email" type="email" autocomplete="off" maxlength="254" class="reg-input" aria-describedby="apay-email-help" data-testid="apay-email" />
-          <p id="apay-email-help" class="reg-help">{{ pay.phone ? `Left blank, Paystack is started with the phone number ${pay.phone}.` : 'No phone number is on record, so enter an email.' }}</p>
-        </div>
-        <div v-if="!pay.checkout" class="reg-field">
-          <label class="reg-label" for="apay-channel">Paystack channel</label>
-          <select id="apay-channel" v-model="pay.channel" class="reg-input" data-testid="apay-channel">
-            <option value="">Hosted checkout</option>
-            <option value="ussd">Assisted USSD (GTBank 737)</option>
-            <option value="bank_transfer">Assisted bank transfer</option>
-          </select>
-        </div>
+
         <section v-if="pay.checkout?.instructions" class="reg-field" aria-label="Payment instructions" data-testid="apay-assisted-instructions">
           <strong>{{ nairaFromMinor(pay.checkout.amountMinor) }}</strong>
           <span>Reference {{ pay.checkout.reference }}</span>
@@ -366,13 +372,13 @@
           <p class="reg-help">{{ pay.checkout.instructions.message }} Use Check payment to confirm settlement.</p>
         </section>
         <ul v-if="problems.length" class="reg-problems" role="alert" data-testid="apay-problems"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
+
         <div class="reg-dialog-actions repayment-actions">
-          <p v-if="pay.scheduled" class="app-payment-total" aria-live="polite">{{ pay.instalmentIds.length }} selected · <strong>{{ nairaFromMinor(selectedPaymentMinor) }}</strong></p>
-          <button v-if="!pay.checkout" type="button" class="reg-btn" :disabled="saving || (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected)" data-testid="apay-paystack" @click="startPaystack">{{ pay.channel ? 'Generate payment instructions' : 'Create Paystack checkout' }}</button>
-          <a v-if="pay.checkout?.authorizationUrl" class="reg-btn reg-btn--primary" :href="pay.checkout.authorizationUrl" target="_blank" rel="noopener noreferrer" data-testid="apay-paystack-open">Open Paystack checkout</a>
-          <button type="button" class="reg-btn" :disabled="saving" data-testid="apay-paystack-verify" @click="verifyPaystack">Check payment</button>
           <button type="button" class="reg-btn" @click="close">Cancel</button>
-          <button v-if="pay.manualEnabled === true" type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !!pay.checkout || (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected)" data-testid="apay-save">{{ saving ? 'Saving…' : 'Record payment' }}</button>
+          <button v-if="pay.method === 'paystack'" type="button" class="reg-btn" :disabled="saving" data-testid="apay-paystack-verify" @click="verifyPaystack">Check payment</button>
+          <a v-if="pay.checkout?.authorizationUrl" class="reg-btn reg-btn--primary" :href="pay.checkout.authorizationUrl" target="_blank" rel="noopener noreferrer" data-testid="apay-paystack-open">Open Paystack checkout</a>
+          <button v-if="pay.method === 'paystack' && !pay.checkout" type="button" class="reg-btn reg-btn--primary" :disabled="saving || !hasSelection" data-testid="apay-paystack" @click="startPaystack">{{ pay.channel ? 'Get payment instructions' : 'Start Paystack checkout' }}</button>
+          <button v-if="isManual" type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !!pay.checkout || !hasSelection" data-testid="apay-save">{{ saving ? 'Saving…' : 'Record payment' }}</button>
         </div>
       </form>
     </div>
@@ -737,24 +743,38 @@ async function submitSell() {
   } finally { saving.value = false; }
 }
 
+const unpaidMonths = computed(() => (pay.instalments ?? []).filter((item) => item.status === "scheduled"));
+const settledMonths = computed(() => (pay.instalments ?? []).filter((item) => item.status !== "scheduled"));
+const payMethods = computed(() => [...(pay.manualEnabled === true ? METHODS : []), ["paystack", "Paystack"]]);
+const isManual = computed(() => pay.manualEnabled === true && METHODS.some(([value]) => value === pay.method));
+const hasSelection = computed(() => (pay.scheduled ? pay.instalmentIds.length > 0 : pay.balanceMinor > 0));
+/** Clears the other method's entries, so a hidden field is never saved. */
+function chooseMethod(method) {
+  Object.assign(pay, { method, reference: "", receipt: null, note: "", channel: "" });
+  problems.value = [];
+}
 async function openPay(sale) {
   // One key per dialog: a retry after a dropped connection can never record the money twice.
   let full;
   try { full = await store.getSale(sale.id); }
   catch (failure) { flash(failure.message); return; }
-  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null, email: full.contact_email ?? "", accountEmail: full.customers?.email ?? "", phone: full.customers?.phone || full.contact_phone || "" });
+  Object.assign(pay, { id: sale.id, balanceMinor: full.balanceMinor, instalments: sortedInstalments(full), payments: full.payments ?? [], instalmentIds: [], method: "", channel: "", reference: "", receipt: null, note: "", key: crypto.randomUUID(), checkout: null, email: full.contact_email ?? "", accountEmail: full.customers?.email ?? "", phone: full.customers?.phone || full.contact_phone || "" });
   problems.value = [];
   mode.value = "pay";
-  Object.assign(pay, { scheduled: Boolean(full.term_months), balanceSelected: false, manualEnabled: null });
+  Object.assign(pay, { scheduled: Boolean(full.term_months), manualEnabled: null });
+  // The next month due is the usual payment, so it starts ticked.
+  const next = unpaidMonths.value[0];
+  if (pay.scheduled && next) pay.instalmentIds = [next.id];
   try { pay.manualEnabled = (await pueApi.getAppliancePaymentSettings()).manualPaymentsEnabled; }
   catch (failure) { problems.value = [failure.message]; }
+  if (pay.manualEnabled === false) pay.method = "paystack";
 }
 async function submitPay() {
-  if (pay.checkout || pay.manualEnabled !== true) return;
+  if (pay.checkout || !isManual.value) return;
   problems.value = [];
   const amountMinor = pay.balanceMinor;
   if (pay.scheduled && !pay.instalmentIds.length) problems.value.push("Select at least one repayment month.");
-  if (!pay.scheduled && (!pay.balanceSelected || amountMinor <= 0)) problems.value.push("Select the outstanding balance to record payment.");
+  if (!pay.scheduled && amountMinor <= 0) problems.value.push("Nothing is outstanding on this sale.");
   if (problems.value.length) return;
   saving.value = true;
   try {
@@ -770,13 +790,15 @@ async function submitPay() {
     if (sale?.status === "completed") await openDetail(pay.id);
     await reload();
   } catch (failure) {
+    // An open checkout is resolved from the Paystack option.
+    if (failure.code === "checkout_pending") chooseMethod("paystack");
     problems.value = [failure.message];
   } finally { saving.value = false; }
 }
 async function startPaystack() {
   problems.value = [];
-  if (pay.scheduled ? !pay.instalmentIds.length : !pay.balanceSelected) {
-    problems.value = [pay.scheduled ? "Select at least one repayment month." : "Select the outstanding balance."]; return;
+  if (!hasSelection.value) {
+    problems.value = [pay.scheduled ? "Select at least one repayment month." : "Nothing is outstanding on this sale."]; return;
   }
   if (!pay.accountEmail && pay.email && !EMAIL_PATTERN.test(pay.email)) { problems.value = ["Enter a valid email address."]; return; }
   saving.value = true;
@@ -1072,6 +1094,10 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); clearTimeout(searchTimer); cle
 </script>
 
 <style scoped>
+.apay-total { margin: 0; font-size: 1rem; }
+.apay-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; border: 0; padding: 0; margin: 0; }
+.apay-method { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); cursor: pointer; }
+.apay-method.is-selected { border-color: currentColor; font-weight: 600; }
 .asale-risk ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .sales-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
 .sales-filters > .reg-search { max-width: none; min-width: 0; width: 100%; }
