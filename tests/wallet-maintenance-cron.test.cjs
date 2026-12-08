@@ -20,4 +20,15 @@ for (const task of [
   assert.match(migration, new RegExp(`invoke_wallet_maintenance\\('${task}'\\)`));
 }
 
+// Every job the worker knows about must also run in production, which has no worker.
+const worker = fs.readFileSync("backend/wallet/src/worker.ts", "utf8");
+const scheduled = fs.readdirSync("supabase/migrations")
+  .map((file) => fs.readFileSync(`supabase/migrations/${file}`, "utf8")).join("\n");
+const workerTasks = [...worker.matchAll(/\{ name: '([a-z-]+)', pattern:/g)].map((match) => match[1]);
+assert.ok(workerTasks.includes("appliance-notices"), "worker schedule list was not read");
+for (const task of workerTasks) {
+  assert.match(api, new RegExp(`case "${task}"`), `${task} has no cron handler`);
+  assert.match(scheduled, new RegExp(`invoke_wallet_maintenance\\('${task}'\\)`), `${task} is not scheduled`);
+}
+
 console.log("wallet maintenance cron contract passed");

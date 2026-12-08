@@ -1074,7 +1074,9 @@ const walletMaintenanceTasks = new Set([
   "settlement",
   "fraud-baseline",
   "refund-expiry",
-  "webhook-retention"
+  "webhook-retention",
+  "appliance-notices",
+  "appliance-overdue"
 ]);
 
 async function runWalletMaintenance(task) {
@@ -1098,6 +1100,11 @@ async function runWalletMaintenance(task) {
     case "webhook-retention": {
       const service = await import("../backend/wallet/dist/services/webhook-retention.js");
       return service.purgeExpiredWebhookPayloads();
+    }
+    case "appliance-overdue": return scheduler.sweepApplianceOverdues();
+    case "appliance-notices": {
+      const service = await import("../backend/wallet/dist/services/pue-appliance-notices.js");
+      return service.deliverApplianceSaleNotices();
     }
     default: throw new Error("Unknown wallet maintenance task");
   }
