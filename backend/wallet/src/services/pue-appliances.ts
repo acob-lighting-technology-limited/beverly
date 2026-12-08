@@ -107,6 +107,11 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 transfer_not_open: ['That transfer was already received or cancelled.', 409],
                 unit_not_in_inspection: ['That unit is not waiting for inspection.', 409],
                 open_faults: ['Resolve the open faults on this unit before passing it, or send it for repair.', 409],
+                already_deployed: ['This appliance is already recorded as received.', 409],
+                invalid_deployment_step: ['That step does not follow from where this delivery is now.', 409],
+                invalid_deployment_date: ['Choose a delivery date from today onwards, or a received date between the sale and today.', 400],
+                receiver_required: ['Enter the name of the person who received the appliance.', 400],
+                serial_mismatch: ['That serial number is not the unit on this sale.', 409],
                 instalments_required: ['Select at least one repayment month.', 400],
                 invalid_instalments: ['One or more selected months are already paid or do not belong to this sale.', 409],
             };

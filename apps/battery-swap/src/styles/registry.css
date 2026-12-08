@@ -93,11 +93,52 @@ select.reg-input, textarea.reg-input { border-radius: var(--acob-radius-md); }
 @keyframes reg-fade { from { opacity: 0; } }
 @keyframes reg-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
 .reg-dialog-title { margin: 0 0 18px; font-size: 26px; font-weight: 750; letter-spacing: -.025em; }
-.reg-field { margin-bottom: 16px; }
+.reg-field { display: block; margin-bottom: 16px; }
 .reg-label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 700; }
 .reg-req { color: var(--danger); }
 .reg-help { margin: 5px 0 0; color: var(--acob-muted); font-size: 12px; line-height: 1.45; }
 .reg-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+
+/* Segmented control for switching the view of one screen */
+.reg-tabs { display: inline-flex; max-width: 100%; gap: 4px; margin-bottom: 18px; padding: 5px; overflow-x: auto; scrollbar-width: none; border: 1px solid var(--surface-border); border-radius: 999px; background: var(--surface-inset); box-sizing: border-box; }
+.reg-tabs::-webkit-scrollbar { display: none; }
+.reg-tab { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border: 0; border-radius: 999px; background: transparent; color: var(--acob-muted); font: inherit; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background .2s ease, color .2s ease; }
+.reg-tab:hover { color: var(--acob-text); background: var(--acob-chip); }
+.reg-tab[aria-pressed="true"] { background: var(--gel-mid); color: var(--on-gel); }
+.reg-tab-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--acob-chip); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; box-sizing: border-box; }
+.reg-tab[aria-pressed="true"] .reg-tab-count { background: color-mix(in srgb, var(--on-gel) 18%, transparent); }
+
+.reg-h { margin: 26px 0 10px; font-size: 18px; font-weight: 750; letter-spacing: -.015em; }
+.reg-card { display: grid; gap: 0 16px; max-width: 720px; margin-bottom: 20px; padding: 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-items: end; border: 1px solid var(--surface-border); border-radius: var(--acob-radius-lg); background: var(--acob-surface); }
+.reg-table-wrap + .reg-card { margin-top: 20px; }
+.reg-card > .reg-h { margin: 0 0 14px; }
+.reg-card > .reg-h, .reg-card > .reg-help, .reg-card > .reg-wide, .reg-card > .scan { grid-column: 1 / -1; }
+.reg-card > .reg-help { margin: -8px 0 14px; }
+.reg-card > .reg-btn { justify-self: start; grid-column: 1 / -1; }
+
+.reg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin: 0 0 8px; }
+.reg-stats > div { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 16px 18px; border: 1px solid var(--surface-border); border-radius: var(--acob-radius-md); background: var(--acob-surface); }
+.reg-stats dt { color: var(--acob-muted); font-size: 13px; font-weight: 600; line-height: 1.35; }
+.reg-stats dd { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -.025em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Second line inside a table cell */
+.reg-sub { display: block; margin-top: 3px; color: var(--acob-muted); font-size: 12px; line-height: 1.4; }
+
+/* One-of-several choices shown as tappable cards */
+.reg-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 0 0 18px; padding: 0; border: 0; }
+.reg-choices > legend { margin-bottom: 8px; padding: 0; }
+.reg-choice { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 14px; border: 1px solid var(--surface-border); border-radius: var(--acob-radius-sm); font-size: 14px; font-weight: 600; cursor: pointer; }
+.reg-choice:has(input:checked) { border-color: var(--gel-mid); background: color-mix(in srgb, var(--gel-mid) 14%, transparent); }
+.reg-choice:focus-within { outline: 2px solid var(--acob-focus); outline-offset: 2px; }
+
+.reg-card > .scan { margin-bottom: 14px; }
+
+.reg-loading { display: grid; gap: 18px; padding: 22px 18px; }
+.reg-none { padding: 40px 16px; text-align: center; }
+.reg-none-title { margin: 0; font-size: 16px; font-weight: 700; }
+.reg-none-note { margin: 6px auto 0; max-width: 52ch; color: var(--acob-muted); font-size: 14px; line-height: 1.5; }
+
+.reg-table td { vertical-align: middle; font-variant-numeric: tabular-nums; }
 
 .reg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
@@ -105,8 +146,23 @@ select.reg-input, textarea.reg-input { border-radius: var(--acob-radius-md); }
   .reg { padding: 4px 12px 28px; }
   .reg-head { flex-direction: column; align-items: flex-start; }
   .reg-search { max-width: none; }
+  .reg-card { padding: 16px; }
+  .reg-dialog { padding: 20px; }
+  .reg-table--stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .reg-table--stack, .reg-table--stack tbody, .reg-table--stack tr, .reg-table--stack td { display: block; width: 100%; box-sizing: border-box; }
+  .reg-table--stack tr { margin-bottom: 10px; padding: 8px 14px; border: 1px solid var(--surface-border); border-radius: var(--acob-radius-md); background: var(--acob-surface); }
+  .reg-table--stack td { display: grid; grid-template-columns: minmax(90px, 38%) minmax(0, 1fr); gap: 12px; padding: 8px 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .reg-table--stack td::before { content: attr(data-label); color: var(--acob-muted); font-size: 12px; font-weight: 700; }
+  .reg-table--stack td > * { grid-column: 2; justify-self: start; }
+  .reg-table--stack td > .reg-sub { margin-top: -8px; }
+  .reg-table--stack td.reg-actions > * { justify-self: stretch; }
+  .reg-table--stack tr td:last-child { border-bottom: 0; }
+  .reg-table--stack td.reg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .reg-table--stack td.reg-actions::before { content: none; }
+  .reg-table--stack td.reg-actions:empty { display: none; }
+  .reg-table--stack td.reg-actions .reg-btn { flex: 1; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .reg-skeleton, .reg-overlay, .reg-dialog { animation: none; }
-  .reg-btn, .reg-input, .reg-table td { transition: none; }
+  .reg-btn, .reg-input, .reg-tab, .reg-table td { transition: none; }
 }

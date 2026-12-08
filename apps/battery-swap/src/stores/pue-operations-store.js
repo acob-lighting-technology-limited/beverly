@@ -9,7 +9,8 @@ export const usePueOperationsStore = defineStore("pue-operations", {
       this.loading[key] = true;
       this.errors[key] = "";
       try {
-        this.data[key] = (await pueApi.opsGet(path))[field];
+        const response = await pueApi.opsGet(path);
+        this.data[key] = field ? response[field] : response;
       } catch (error) {
         delete this.data[key];
         this.errors[key] = error.message;

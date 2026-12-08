@@ -117,11 +117,16 @@ export function reconcileCount(expected: string[], scanned: string[]) {
 export async function recordStockCount(body: unknown, actorId: string) {
     const input = stockCountSchema.parse(body);
     await requireStation(input.stationId);
-    // Everything physically held at the station: sold and in-transit units are elsewhere.
+    // Everything physically held at the station, including sold units not yet delivered.
     const { data: held, error: heldError } = await adminClient.from('pue_appliances').select('serial_number')
         .eq('station_id', input.stationId).in('status', ['in_stock', 'faulty', 'inspection']).limit(2000);
     if (heldError) throw mapDbError(heldError);
-    const result = reconcileCount((held ?? []).map((u) => u.serial_number as string), input.serials);
+    const { data: waiting, error: waitingError } = await adminClient.from('pue_appliance_sales').select('pue_appliances!inner(serial_number, station_id)')
+        .in('status', ['active', 'completed']).in('deployment_status', ['pending', 'scheduled']).eq('pue_appliances.station_id', input.stationId).limit(2000);
+    if (waitingError) throw mapDbError(waitingError);
+    const shelf = [...(held ?? []).map((u) => u.serial_number as string),
+        ...((waiting ?? []) as unknown as { pue_appliances: { serial_number: string } }[]).map((s) => s.pue_appliances.serial_number)];
+    const result = reconcileCount(shelf, input.serials);
     const { data, error } = await adminClient.from('pue_appliance_stock_counts').insert({
         station_id: input.stationId, expected_count: result.expectedCount, scanned_serials: result.scanned,
         missing_serials: result.missing, unexpected_serials: result.unexpected, note: input.note ?? null, counted_by: actorId,

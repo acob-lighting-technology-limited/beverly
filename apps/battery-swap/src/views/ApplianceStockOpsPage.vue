@@ -7,8 +7,8 @@
       </div>
     </header>
 
-    <div class="ops-tabs" role="group" aria-label="Stock task">
-      <button v-for="t in TABS" :key="t.key" type="button" :class="['reg-btn', { 'reg-btn--primary': tab === t.key }]" :aria-pressed="tab === t.key" :data-testid="`stock-tab-${t.key}`" @click="show(t.key)">{{ t.label }}</button>
+    <div class="reg-tabs" role="group" aria-label="Stock task">
+      <button v-for="t in TABS" :key="t.key" type="button" class="reg-tab" :aria-pressed="tab === t.key" :data-testid="`stock-tab-${t.key}`" @click="show(t.key)">{{ t.label }}</button>
     </div>
 
     <p v-if="notice" class="reg-toast" role="status" data-testid="stock-toast">{{ notice }}</p>
@@ -17,8 +17,8 @@
 
     <!-- Transfers -->
     <template v-if="tab === 'transfers'">
-      <form v-if="canEdit" class="ops-card" data-testid="transfer-form" @submit.prevent="dispatch">
-        <h2 class="ops-h">Dispatch a unit</h2>
+      <form v-if="canEdit" class="reg-card" data-testid="transfer-form" @submit.prevent="dispatch">
+        <h2 class="reg-h">Dispatch a unit</h2>
         <SerialScanner testid="transfer" @scan="(code) => pickBySerial(code, transfer)" />
         <label class="reg-field"><span class="reg-label">Unit</span>
           <select v-model="transfer.applianceId" class="reg-input" required data-testid="transfer-unit">
@@ -36,11 +36,11 @@
         <button type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !transfer.applianceId || !transfer.toStationId" data-testid="transfer-dispatch">Dispatch</button>
       </form>
       <div class="reg-table-wrap">
-        <table class="reg-table">
+        <table v-stack-table class="reg-table">
           <thead><tr><th scope="col">Unit</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Dispatched</th><th scope="col">Status</th><th scope="col"><span class="reg-sr">Actions</span></th></tr></thead>
           <tbody>
             <tr v-for="t in ops.data.transfers ?? []" :key="t.id" :data-testid="`transfer-row-${t.id}`">
-              <td>{{ t.pue_appliances?.serial_number }}<br /><small class="reg-help">{{ t.pue_appliances?.pue_appliance_types?.name }}</small></td>
+              <td>{{ t.pue_appliances?.serial_number }}<small class="reg-sub">{{ t.pue_appliances?.pue_appliance_types?.name }}</small></td>
               <td>{{ t.from_station_id }}</td><td>{{ t.to_station_id }}</td><td>{{ formatPueDate(t.dispatched_at) }}</td>
               <td><span class="reg-badge">{{ t.status === 'dispatched' ? 'in transit' : t.status }}</span></td>
               <td class="reg-actions">
@@ -52,14 +52,14 @@
             </tr>
           </tbody>
         </table>
-        <p v-if="ops.data.transfers && !ops.data.transfers.length" class="reg-help ops-empty">No transfers yet.</p>
+        <RegState :loading="ops.loading.transfers && !ops.data.transfers" :empty="ops.data.transfers?.length === 0" title="No transfers yet" />
       </div>
     </template>
 
     <!-- Returns inspection -->
     <template v-else-if="tab === 'inspection'">
-      <form v-if="canEdit" class="ops-card" data-testid="inspection-form" @submit.prevent="inspect">
-        <h2 class="ops-h">Inspect a returned unit</h2>
+      <form v-if="canEdit" class="reg-card" data-testid="inspection-form" @submit.prevent="inspect">
+        <h2 class="reg-h">Inspect a returned unit</h2>
         <SerialScanner testid="inspection" @scan="(code) => pickBySerial(code, inspection, ops.data.inspections)" />
         <label class="reg-field"><span class="reg-label">Unit waiting for inspection</span>
           <select v-model="inspection.applianceId" class="reg-input" required data-testid="inspection-unit">
@@ -77,13 +77,13 @@
         <label class="reg-field"><span class="reg-label">What did you find?</span><input v-model="inspection.notes" class="reg-input" required minlength="3" maxlength="500" data-testid="inspection-notes" /></label>
         <button type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !inspection.applianceId || inspection.notes.trim().length < 3" data-testid="inspection-save">Record inspection</button>
       </form>
-      <p v-if="ops.data.inspections && !ops.data.inspections.length" class="reg-help">No returned units are waiting. A repossessed unit appears here before it can be sold again.</p>
+      <RegState :loading="ops.loading.inspections && !ops.data.inspections" :empty="ops.data.inspections?.length === 0" title="No returned units are waiting" note="A repossessed unit appears here before it can be sold again." />
     </template>
 
     <!-- Minimums -->
     <template v-else-if="tab === 'minimums'">
-      <form v-if="canEdit" class="ops-card" data-testid="minimum-form" @submit.prevent="saveMinimum">
-        <h2 class="ops-h">Set a minimum</h2>
+      <form v-if="canEdit" class="reg-card" data-testid="minimum-form" @submit.prevent="saveMinimum">
+        <h2 class="reg-h">Set a minimum</h2>
         <label class="reg-field"><span class="reg-label">Station</span>
           <select v-model="minimum.stationId" class="reg-input" required data-testid="minimum-station"><option value="">Choose…</option><option v-for="s in stations" :key="s.id" :value="s.id">{{ stationLabel(s) }}</option></select>
         </label>
@@ -94,7 +94,7 @@
         <button type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !minimum.stationId || !minimum.typeId" data-testid="minimum-save">Save minimum</button>
       </form>
       <div class="reg-table-wrap">
-        <table class="reg-table">
+        <table v-stack-table class="reg-table">
           <thead><tr><th scope="col">Station</th><th scope="col">Appliance</th><th scope="col">In stock</th><th scope="col">Minimum</th><th scope="col">Alert</th></tr></thead>
           <tbody>
             <tr v-for="l in ops.data.levels ?? []" :key="`${l.stationId}-${l.typeId}`">
@@ -103,25 +103,25 @@
             </tr>
           </tbody>
         </table>
-        <p v-if="ops.data.levels && !ops.data.levels.length" class="reg-help ops-empty">No minimums set, so no low-stock alerts yet.</p>
+        <RegState :loading="ops.loading.levels && !ops.data.levels" :empty="ops.data.levels?.length === 0" title="No minimums set" note="Set one to get low-stock alerts." />
       </div>
     </template>
 
     <!-- Counts -->
     <template v-else>
-      <form v-if="canEdit" class="ops-card" data-testid="count-form" @submit.prevent="saveCount">
-        <h2 class="ops-h">Count a station</h2>
+      <form v-if="canEdit" class="reg-card" data-testid="count-form" @submit.prevent="saveCount">
+        <h2 class="reg-h">Count a station</h2>
         <label class="reg-field"><span class="reg-label">Station</span>
           <select v-model="count.stationId" class="reg-input" required data-testid="count-station"><option value="">Choose…</option><option v-for="s in stations" :key="s.id" :value="s.id">{{ stationLabel(s) }}</option></select>
         </label>
         <SerialScanner testid="count" label="Scan units" continuous @scan="addSerial" />
-        <label class="reg-field"><span class="reg-label">Serial numbers found, one per line</span><textarea v-model="count.serials" class="reg-input ops-serials" rows="6" data-testid="count-serials"></textarea></label>
+        <label class="reg-field reg-wide"><span class="reg-label">Serial numbers found, one per line</span><textarea v-model="count.serials" class="reg-input ops-serials" rows="6" data-testid="count-serials"></textarea></label>
         <label class="reg-field"><span class="reg-label">Note (optional)</span><input v-model="count.note" class="reg-input" maxlength="300" data-testid="count-note" /></label>
         <button type="submit" class="reg-btn reg-btn--primary" :disabled="saving || !count.stationId" data-testid="count-save">Save count ({{ countedSerials.length }})</button>
       </form>
       <p v-if="uncounted.length" class="reg-help" data-testid="count-due">Not counted in the last 30 days: {{ uncounted.join(', ') }}.</p>
       <div class="reg-table-wrap">
-        <table class="reg-table">
+        <table v-stack-table class="reg-table">
           <thead><tr><th scope="col">Date</th><th scope="col">Station</th><th scope="col">Expected</th><th scope="col">Missing</th><th scope="col">Not expected here</th></tr></thead>
           <tbody>
             <tr v-for="c in ops.data.counts ?? []" :key="c.id">
@@ -130,7 +130,7 @@
             </tr>
           </tbody>
         </table>
-        <p v-if="ops.data.counts && !ops.data.counts.length" class="reg-help ops-empty">No counts recorded yet.</p>
+        <RegState :loading="ops.loading.counts && !ops.data.counts" :empty="ops.data.counts?.length === 0" title="No counts recorded yet" />
       </div>
     </template>
   </section>
@@ -140,6 +140,8 @@
 /** Station transfers, return inspection, low-stock minimums and stock counts. */
 import { computed, onMounted, reactive, ref } from "vue";
 import SerialScanner from "./SerialScanner.vue";
+import RegState from "./RegState.vue";
+import { vStackTable } from "../services/stack-table.js";
 import { usePueOperationsStore } from "../stores/pue-operations-store.js";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
@@ -227,10 +229,6 @@ onMounted(() => Promise.all([show("transfers"), registry.loadOptions("appliance-
 </script>
 
 <style scoped>
-.ops-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.ops-card { display: grid; gap: 10px; max-width: 480px; margin-bottom: 18px; padding: 16px; border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); background: var(--acob-surface); }
-.ops-h { margin: 0; font-size: 1rem; }
 .ops-serials { min-height: 120px; padding-block: 8px; }
 .ops-wrap { white-space: normal; overflow-wrap: anywhere; max-width: 280px; }
-.ops-empty { padding: 12px; }
 </style>

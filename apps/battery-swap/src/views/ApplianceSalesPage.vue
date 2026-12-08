@@ -280,6 +280,8 @@
           <fieldset class="app-sale-terms">
             <legend class="reg-label">Sale and payment terms</legend>
             <p id="asale-terms-copy" class="reg-help">The total shown is the agreed price. Full payment settles the outstanding balance in one payment. For instalments, the deposit is paid today as month 1 and the remaining balance is due on the scheduled dates for the later months. Paying early does not change the agreed price.</p>
+            <label class="sales-overdue"><input v-model="sell.handedOver" type="checkbox" data-testid="asale-handed-over" /> The customer is taking the appliance now</label>
+            <p class="reg-help">Leave unticked if it will be delivered later. It then waits under Sales → Deployments.</p>
             <label class="sales-overdue"><input v-model="sell.termsAccepted" type="checkbox" required aria-describedby="asale-terms-copy" data-testid="asale-terms-accept" /> I confirm the customer agrees to the sale and payment terms shown.</label>
           </fieldset>
           <div v-if="sell.saleType === 'instalment' || sell.paidInFull" class="reg-field">
@@ -421,6 +423,7 @@
             <div><dt>Balance</dt><dd>{{ nairaFromMinor(detail.balanceMinor) }}</dd></div>
             <div><dt>Status</dt><dd>{{ detail.status }}</dd></div>
           </dl>
+          <p class="reg-help" data-testid="asale-deployment">{{ detail.deployment_status === 'deployed' ? `Received by ${detail.received_by} on ${formatPueDate(detail.deployed_on)}` : detail.deployment_status === 'unrecorded' ? 'Delivery was not recorded for this sale.' : 'Customer has not received the appliance yet.' }} <RouterLink :to="{ name: 'appliance-deployments' }">Deployments</RouterLink></p>
           <p class="reg-help" data-testid="asale-terms-status">{{ detail.terms_accepted_at ? 'Terms accepted ' + formatPueDate(detail.terms_accepted_at) + ' · ' + detail.terms_version : 'Terms acceptance was not recorded for this sale.' }}</p>
           </div>
           <div v-show="detailSection === 'Payments'">
@@ -569,7 +572,7 @@ const toast = ref("");
 const customerQuery = ref("");
 const detail = ref(null);
 const detailError = ref("");
-const sell = reactive({ termsAccepted: false, customer: null, meterId: "", contactPhone: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
+const sell = reactive({ handedOver: false, termsAccepted: false, customer: null, meterId: "", contactPhone: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: "", overdueAction: "manual", graceDays: 5 });
 const pay = reactive({ id: "", balanceMinor: 0, instalments: [], instalmentIds: [], method: "cash", channel: "", reference: "", receipt: null, note: "", key: "", checkout: null });
 const end = reactive({ id: "", outcome: "repossessed", reason: "" });
 const recovery = reactive({ caseType: "overdue", reason: "" });
@@ -623,7 +626,7 @@ function close() { mode.value = null; }
 async function openSell() {
   sellStep.value = 1;
   sell.contactPhone = "";
-  Object.assign(sell, { termsAccepted: false, contactPhone: "", customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: nextMonthDate(), overdueAction: "manual", graceDays: 5 });
+  Object.assign(sell, { handedOver: false, termsAccepted: false, contactPhone: "", customer: null, meterId: "", applianceId: "", saleType: "instalment", total: "", deposit: "", paidInFull: false, depositMethod: "cash", termMonths: 18, firstDueOn: nextMonthDate(), overdueAction: "manual", graceDays: 5 });
   customerQuery.value = "";
   store.customers = [];
   problems.value = [];
@@ -733,8 +736,16 @@ async function submitSell() {
       termMonths: sell.saleType === "instalment" ? sell.termMonths : null, firstDueOn: sell.saleType === "instalment" ? sell.firstDueOn : null,
       overdueAction: sell.overdueAction, graceDays: sell.graceDays
     });
+    // The sale stands even if recording the handover fails; it then shows under Deployments.
+    let handoverProblem = "";
+    if (sell.handedOver) {
+      const serialNumber = (registry.options["appliance-units"] ?? []).find((u) => u.id === sell.applianceId)?.serial_number;
+      try {
+        await pueApi.opsPost(`/deployments/${sale.id}`, { action: "deploy", date: new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Lagos" }).format(new Date()), receivedBy: sell.customer.full_name || "Customer", serialNumber });
+      } catch (failure) { handoverProblem = failure.message; }
+    }
     mode.value = null;
-    flash(sale.phoneSync === "not_synced" ? "Sale recorded. CRM phone sync needs review in Sale details."
+    flash(handoverProblem ? `Sale recorded, but the handover was not saved: ${handoverProblem}` : sale.phoneSync === "not_synced" ? "Sale recorded. CRM phone sync needs review in Sale details."
       : sale.status === "completed" ? "Appliance paid in full. Sale completed." : "Sale recorded.");
     await openDetail(sale.id);
     await Promise.all([reload(), registry.loadOptions("appliance-units")]);

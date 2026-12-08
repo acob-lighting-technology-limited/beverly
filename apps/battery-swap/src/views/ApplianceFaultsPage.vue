@@ -28,7 +28,7 @@
     </div>
 
     <div class="reg-table-wrap">
-      <table class="reg-table">
+      <table v-stack-table class="reg-table">
         <thead>
           <tr><th scope="col">Appliance</th><th scope="col">Problem</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Reported</th><th scope="col">Due</th><th scope="col">Technician</th><th scope="col">Warranty</th><th scope="col"><span class="reg-sr">Actions</span></th></tr>
         </thead>
@@ -116,6 +116,7 @@
 </template>
 
 <script setup>
+import { vStackTable } from "../services/stack-table.js";
 /** Appliance faults: report, follow and resolve. Server data only. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { usePueAppliancesStore } from "../stores/pue-appliances-store.js";
