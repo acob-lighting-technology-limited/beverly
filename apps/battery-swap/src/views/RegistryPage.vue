@@ -33,7 +33,7 @@
       <span class="reg-count" aria-live="polite">{{ list.total }} {{ list.total === 1 ? 'record' : 'records' }}</span>
     </div>
     <div v-if="resource === 'appliance-units' && store.stockSummary" class="reg-stock-strip" data-testid="stock-summary">
-      <span><b>{{ store.stockSummary.total }}</b> total</span><span><b>{{ store.stockSummary.inStock }}</b> in stock</span><span><b>{{ store.stockSummary.sold }}</b> sold</span><span><b>{{ store.stockSummary.faulty }}</b> faulty</span><span><b>{{ store.stockSummary.retired }}</b> retired</span>
+      <span><b>{{ store.stockSummary.total }}</b> total</span><span><b>{{ store.stockSummary.inStock }}</b> in stock</span><span><b>{{ store.stockSummary.sold }}</b> sold</span><span><b>{{ store.stockSummary.faulty }}</b> faulty</span><span><b>{{ store.stockSummary.retired }}</b> retired</span><span><b>{{ store.stockSummary.inTransit }}</b> in transit</span><span><b>{{ store.stockSummary.inspection }}</b> awaiting inspection</span>
     </div>
 
     <p v-if="toast" class="reg-toast" role="status" data-testid="registry-toast">{{ toast }}</p>
@@ -103,6 +103,8 @@
         @submit.prevent="submit"
       >
         <h2 id="reg-dialog-title" class="reg-dialog-title">{{ editingId ? `Edit ${config.singular}` : `Add ${config.singular}` }}</h2>
+
+        <SerialScanner v-if="resource === 'appliance-units'" testid="intake" @scan="(code) => (form.serialNumber = code)" />
 
         <div v-for="field in config.fields" :key="field.key" class="reg-field">
           <label :for="`field-${field.key}`" class="reg-label">
@@ -225,6 +227,7 @@
 </template>
 
 <script setup>
+import SerialScanner from "./SerialScanner.vue";
 /**
  * One table page for every PUE registry (sites, swap stations, bikes, batteries,
  * riders). The route's meta.resource picks the config in services/registry-config.js.

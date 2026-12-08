@@ -30,10 +30,10 @@
     <div class="reg-table-wrap">
       <table class="reg-table">
         <thead>
-          <tr><th scope="col">Appliance</th><th scope="col">Problem</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Reported</th><th scope="col"><span class="reg-sr">Actions</span></th></tr>
+          <tr><th scope="col">Appliance</th><th scope="col">Problem</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Reported</th><th scope="col">Due</th><th scope="col">Technician</th><th scope="col">Warranty</th><th scope="col"><span class="reg-sr">Actions</span></th></tr>
         </thead>
         <tbody v-if="store.faultsLoading">
-          <tr v-for="n in 5" :key="n" aria-hidden="true"><td v-for="c in 6" :key="c"><span class="reg-skeleton" /></td></tr>
+          <tr v-for="n in 5" :key="n" aria-hidden="true"><td v-for="c in 9" :key="c"><span class="reg-skeleton" /></td></tr>
         </tbody>
         <tbody v-else-if="store.faults.items.length">
           <tr v-for="fault in store.faults.items" :key="fault.id" :data-testid="`fault-row-${fault.id}`">
@@ -42,6 +42,9 @@
             <td><span :class="['reg-badge', fault.severity === 'high' ? 'reg-badge--lost' : '']">{{ fault.severity }}</span></td>
             <td><span :class="['reg-badge', `reg-badge--${fault.status}`]">{{ fault.status.replace('_', ' ') }}</span></td>
             <td>{{ new Date(fault.created_at).toLocaleDateString() }}</td>
+            <td>{{ fault.due_at ? formatPueDate(fault.due_at) : '—' }}<br /><span v-if="isLate(fault)" class="reg-badge reg-badge--lost">overdue</span></td>
+            <td>{{ fault.assigned_name ?? 'Not assigned' }}</td>
+            <td>{{ warrantyText(fault) }}</td>
             <td class="reg-actions">
               <button v-if="canEdit && fault.status !== 'resolved'" type="button" class="reg-btn" :data-testid="`fault-update-${fault.id}`" @click="openUpdate(fault)">Update</button>
             </td>
@@ -65,6 +68,7 @@
         <h2 id="fault-title" class="reg-dialog-title">{{ mode === 'report' ? 'Report a fault' : 'Update fault' }}</h2>
         <template v-if="mode === 'report'">
           <div class="reg-field">
+            <SerialScanner testid="fault" @scan="pickScanned" />
             <label class="reg-label" for="fault-unit">Appliance unit <span class="reg-req" aria-hidden="true">*</span></label>
             <select id="fault-unit" v-model="report.applianceId" class="reg-input" data-testid="fault-unit">
               <option value="">Choose…</option>
@@ -89,6 +93,13 @@
               <option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option>
             </select>
           </div>
+          <div class="reg-field">
+            <label class="reg-label" for="fault-technician">Technician</label>
+            <select id="fault-technician" v-model="update.assignedTo" class="reg-input" data-testid="fault-technician">
+              <option value="">Not assigned</option>
+              <option v-for="t in technicians" :key="t.id" :value="t.id">{{ t.name }}</option>
+            </select>
+          </div>
           <div v-if="update.status === 'resolved'" class="reg-field">
             <label class="reg-label" for="fault-resolution">How was it fixed? <span class="reg-req" aria-hidden="true">*</span></label>
             <input id="fault-resolution" v-model="update.resolution" class="reg-input" autocomplete="off" data-testid="fault-resolution" />
@@ -111,6 +122,8 @@ import { usePueAppliancesStore } from "../stores/pue-appliances-store.js";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { recordLabel } from "../services/registry-config.js";
+import { formatPueDate, pueApi } from "../services/pue-api.js";
+import SerialScanner from "./SerialScanner.vue";
 
 const store = usePueAppliancesStore();
 const registry = usePueRegistryStore();
@@ -126,7 +139,15 @@ const saving = ref(false);
 const problems = ref([]);
 const toast = ref("");
 const report = reactive({ applianceId: "", summary: "", severity: "medium" });
-const update = reactive({ id: "", status: "in_progress", resolution: "" });
+const update = reactive({ id: "", status: "in_progress", resolution: "", assignedTo: "" });
+const technicians = ref([]);
+const isLate = (fault) => fault.status !== "resolved" && fault.due_at && Date.parse(fault.due_at) < Date.now();
+const warrantyText = (fault) => fault.in_warranty === true ? `Covered to ${formatPueDate(fault.warranty_expires_on)}` : fault.in_warranty === false ? "Out of warranty" : "Not recorded";
+function pickScanned(code) {
+  const match = (registry.options["appliance-units"] ?? []).find((u) => u.serial_number.toUpperCase() === code.toUpperCase());
+  if (match) report.applianceId = match.id;
+  else problems.value = [`No unit has serial ${code}.`];
+}
 let toastTimer = null;
 
 const unitChoices = computed(() => (registry.options["appliance-units"] ?? []).map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) })));
@@ -144,10 +165,12 @@ async function openReport() {
   mode.value = "report";
   await Promise.all([registry.loadOptions("appliance-units"), registry.loadOptions("appliance-types")]);
 }
-function openUpdate(fault) {
-  Object.assign(update, { id: fault.id, status: fault.status === "open" ? "in_progress" : "resolved", resolution: "" });
+async function openUpdate(fault) {
+  Object.assign(update, { id: fault.id, status: fault.status === "open" ? "in_progress" : "resolved", resolution: "", assignedTo: fault.assigned_to ?? "" });
   problems.value = [];
   mode.value = "update";
+  try { technicians.value = (await pueApi.opsGet("/appliance-technicians")).items; }
+  catch (failure) { problems.value = [failure.message]; }
 }
 
 async function submit() {
@@ -168,7 +191,7 @@ async function submit() {
   if (update.status === "resolved" && !update.resolution.trim()) { problems.value = ["Say how the fault was fixed."]; return; }
   saving.value = true;
   try {
-    await store.updateFault(update.id, { status: update.status, resolution: update.status === "resolved" ? update.resolution.trim() : null });
+    await store.updateFault(update.id, { ...(update.assignedTo ? { assignedTo: update.assignedTo } : {}), status: update.status, resolution: update.status === "resolved" ? update.resolution.trim() : null });
     mode.value = null;
     flash("Fault updated.");
     await reload();
