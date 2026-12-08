@@ -1,4 +1,5 @@
 import { sendApplianceWeeklySummary } from './services/pue-management.js';
+import { refreshApplianceImpact } from './services/pue-impact.js';
 import { deliverApplianceSaleNotices } from './services/pue-appliance-notices.js';
 import { Worker } from 'bullmq';
 import { closeQueues, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
@@ -30,6 +31,7 @@ const schedules = [
     { name: 'appliance-notices', pattern: '*/5 * * * *' },
     { name: 'appliance-overdue', pattern: '15 6 * * *' },
     { name: 'appliance-weekly-summary', pattern: '30 6 * * 1' },
+    { name: 'appliance-impact', pattern: '0 7 * * *' },
 ] as const;
 
 async function processMaintenance(name: string): Promise<void> {
@@ -46,6 +48,7 @@ async function processMaintenance(name: string): Promise<void> {
         case 'appliance-notices': return deliverApplianceSaleNotices();
         case 'appliance-overdue': return sweepApplianceOverdues();
         case 'appliance-weekly-summary': return sendApplianceWeeklySummary();
+        case 'appliance-impact': return refreshApplianceImpact();
         default: throw new Error(`Unknown maintenance job: ${name}`);
     }
 }

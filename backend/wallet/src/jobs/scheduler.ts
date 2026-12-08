@@ -595,7 +595,7 @@ export async function processRefundExpiry(): Promise<void> {
 
 export async function sweepApplianceOverdues(): Promise<void> {
     const result = await processApplianceOverdues();
-    if (result.checked) console.info(`[JOB:appliance-overdue] checked=${result.checked} cases=${result.cases} meter_requests=${result.meterRequests}`);
+    if (result.checked) console.info(`[JOB:appliance-overdue] checked=${result.checked} opened=${result.opened} advanced=${result.advanced} broken_promises=${result.broken} closed=${result.closed}`);
 }
 
 // ── Scheduler init ─────────────────────────────────────────────────────────────
