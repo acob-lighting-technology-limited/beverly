@@ -154,11 +154,12 @@ export async function listApplianceNoticeActivity() {
 export async function getApplianceLifecycle(id: string) {
     uuid.parse(id);
     const { data, error } = await adminClient.from('pue_appliances').select(
-        '*, pue_appliance_types(*), pue_sites(name), pue_appliance_stock_events(id,from_status,to_status,from_site_id,to_site_id,from_station_id,to_station_id,created_at), pue_appliance_sales(id,sale_type,status,total_minor,meter_id,contact_phone,created_at,ended_at,customers(full_name,phone,email),pue_appliance_payments(amount_minor)), pue_appliance_faults(id,summary,severity,status,resolution,created_at,updated_at)',
+        '*, pue_appliance_types(*), pue_sites(name), pue_appliance_stock_events(id,from_status,to_status,from_site_id,to_site_id,from_station_id,to_station_id,created_at), pue_appliance_sales(id,sale_type,status,total_minor,meter_id,contact_phone,created_at,ended_at,customers(full_name,name,customer_name,phone,email),pue_appliance_payments(amount_minor)), pue_appliance_faults(id,summary,severity,status,resolution,created_at,updated_at)',
     ).eq('id', id).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('appliance_not_found', 'That appliance unit does not exist.', 404);
-    return data;
+    const unit = data as unknown as Record<string, unknown> & { pue_appliance_sales?: { customers: CustomerNames | null }[] };
+    return { ...unit, pue_appliance_sales: (unit.pue_appliance_sales ?? []).map(withCustomerName) };
 }
 
 export async function applianceStockSummary() {
@@ -394,6 +395,8 @@ export function namedCustomer<T extends CustomerNames>(customer: T | null | unde
     return customer ? { ...customer, full_name: customer.full_name || customer.name || customer.customer_name || null } : null;
 }
 
+const withCustomerName = <T extends { customers?: CustomerNames | null }>(sale: T) => ({ ...sale, customers: namedCustomer(sale.customers) });
+
 export async function updateSaleContact(saleId: string, body: unknown) {
     uuid.parse(saleId);
     const { contactEmail } = z.object({ contactEmail: emailAddress.nullable() }).strict().parse(body);
@@ -466,13 +469,14 @@ export async function createRecoveryCase(saleId: string, body: unknown, actorId:
 }
 export async function listApplianceRecoveryCases(opts: { limit: number; offset: number; status?: string }) {
     const query = adminClient.from('pue_appliance_recovery_cases')
-        .select('id,sale_id,case_type,status,reason,promised_on,visit_on,pue_appliance_sales(customers(full_name),pue_appliances(serial_number))', { count: 'exact' })
+        .select('id,sale_id,case_type,status,reason,promised_on,visit_on,pue_appliance_sales(customers(full_name,name,customer_name),pue_appliances(serial_number))', { count: 'exact' })
         .order('created_at', { ascending: false }).order('id').range(opts.offset, opts.offset + opts.limit - 1);
     if (opts.status) query.eq('status', recoveryStatusSchema.parse(opts.status));
     else query.in('status', ['open', 'contacted', 'promised', 'scheduled']);
     const { data, count, error } = await query;
     if (error) throw mapDbError(error);
-    return { items: data ?? [], total: count ?? 0 };
+    const rows = (data ?? []) as unknown as { pue_appliance_sales: { customers: CustomerNames | null } | null }[];
+    return { items: rows.map((row) => ({ ...row, pue_appliance_sales: row.pue_appliance_sales && withCustomerName(row.pue_appliance_sales) })), total: count ?? 0 };
 }
 
 export async function updateRecoveryCase(id: string, body: unknown) {
