@@ -56,7 +56,7 @@
           </dl>
 
           <div v-else-if="panel === 'settings'">
-            <section v-if="auth.user?.role === 'super-admin'" class="acct-group acct-repayments" aria-labelledby="acct-repayments-title">
+            <section v-if="auth.can('pue.settings.manage')" class="acct-group acct-repayments" aria-labelledby="acct-repayments-title">
               <h3 id="acct-repayments-title">Appliance repayments</h3>
               <div class="acct-setting-row" :aria-busy="paymentSettingsBusy">
                 <div>
@@ -160,7 +160,7 @@ const sessionNote = computed(() => {
 function show(name) {
   open.value = false;
   panel.value = name;
-  if (name === "settings" && auth.user?.role === "super-admin") void loadPaymentSettings();
+  if (name === "settings" && auth.can("pue.settings.manage")) void loadPaymentSettings();
 }
 async function loadPaymentSettings() {
   paymentSettingsBusy.value = true;

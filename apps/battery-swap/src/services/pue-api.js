@@ -119,6 +119,9 @@ export const pueApi = {
   async getStaffProfile() {
     return request("GET", "/staff-profile");
   },
+  async getMyPermissions() {
+    return (await request("GET", "/my-permissions")).permissions;
+  },
   async getStaffPortalAccess() {
     return (await request("GET", "/portal-access")).portal_access;
   },

@@ -17,7 +17,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { logAction } from '../services/audit.js';
-import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { requirePuePermission } from '../services/pue-access.js';
 import {
     batteryCustody, cancelSwap, completeSwap, getSettings, getSwap, listSwaps, PueSwapError, recordPayment,
     requireIdempotencyKey, reserveSwap, updateSettings,
@@ -32,6 +32,7 @@ const paging = z.object({
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
         if (error instanceof PueSwapError) {
@@ -40,17 +41,11 @@ const route: FastifyPluginAsync = async (fastify) => {
         }
         throw error;
     };
-    const operatorOnly = (role: string, reply: FastifyReply) => {
-        if (PUE_OPERATOR_ROLES.has(role)) return true;
-        reply.code(403).send({ error: 'forbidden', message: 'Your role cannot run swaps.' });
-        return false;
-    };
 
     fastify.get('/settings', async (_req, reply) => { try { return { ok: true, settings: await getSettings() }; } catch (error) { return fail(reply, error); } });
 
     fastify.patch('/settings', async (req, reply) => {
         const actor = req.actor!;
-        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can change swap settings.' });
         try {
             const settings = await updateSettings(req.body, actor.userId);
             await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: 'pue.swap_settings.updated', targetType: 'pue_settings', targetId: 'swap', after: settings as unknown as Record<string, unknown> });
@@ -63,7 +58,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/swaps', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const swap = await reserveSwap(req.body, requireIdempotencyKey(req.headers['idempotency-key']), actor.userId);
             await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: 'pue.swap.reserved', targetType: 'pue_swap', targetId: swap.id, after: { batteryOutId: swap.batteryOutId, priceMinor: swap.priceMinor } });
@@ -73,7 +67,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/swaps/:id/payment', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const swap = await recordPayment(id, req.body, requireIdempotencyKey(req.headers['idempotency-key']), actor.userId);
@@ -85,7 +78,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/swaps/:id/paystack', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const checkout = await startPaystackPayment(id, actor.userId);
@@ -95,8 +87,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.post('/swaps/:id/paystack/verify', async (req, reply) => {
-        const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             z.string().uuid().parse(id);
@@ -107,7 +97,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/swaps/:id/complete', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const swap = await completeSwap(id, req.body, actor.userId);
@@ -118,7 +107,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/swaps/:id/cancel', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const result = await cancelSwap(id, req.body, actor.userId);

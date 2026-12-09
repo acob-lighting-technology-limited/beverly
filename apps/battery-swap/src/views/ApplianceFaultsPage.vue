@@ -129,8 +129,7 @@ import SerialScanner from "./SerialScanner.vue";
 const store = usePueAppliancesStore();
 const registry = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.faults.manage"));
 
 const statusFilter = ref("");
 const page = ref(1);

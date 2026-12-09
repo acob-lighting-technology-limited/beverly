@@ -53,10 +53,10 @@
       <h2 class="reg-h">Weekly summary</h2>
       <p v-if="ops.errors.summary" class="reg-problems" role="alert">{{ ops.errors.summary }}</p>
       <label v-else-if="ops.data.summary" class="mgmt-toggle">
-        <input type="checkbox" :checked="ops.data.summary.weeklySummaryEnabled" :disabled="!isSuperAdmin || saving" data-testid="management-weekly-summary" @change="toggle($event.target.checked)" />
+        <input type="checkbox" :checked="ops.data.summary.weeklySummaryEnabled" :disabled="!canChangeSettings || saving" data-testid="management-weekly-summary" @change="toggle($event.target.checked)" />
         Email this summary to super admins and operations managers every Monday morning
       </label>
-      <p v-if="!isSuperAdmin" class="reg-help">Only a super admin can change this.</p>
+      <p v-if="!canChangeSettings" class="reg-help">Your role cannot change this.</p>
       <p v-if="problem" class="reg-problems" role="alert">{{ problem }}</p>
     </template>
   </section>
@@ -73,7 +73,7 @@ import { formatPueDate, nairaFromMinor, pueApi } from "../services/pue-api.js";
 
 const ops = usePueOperationsStore();
 const auth = useBatterySwapAuthStore();
-const isSuperAdmin = computed(() => auth.user?.role === "super-admin");
+const canChangeSettings = computed(() => auth.can("pue.settings.manage"));
 const view = computed(() => ops.data.view);
 const saving = ref(false);
 const problem = ref("");

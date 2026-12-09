@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { clearRefresh, hasRefreshToken, storeRefresh } from '../lib/session.js';
+import { allows } from '../lib/pue-permissions.js';
 
 /** Portal keys from users.portal_access (see backend staff-portal-access.ts). */
 export type StaffPortalKey = 'crm' | 'staff_wallet' | 'call' | 'pue';
@@ -16,6 +17,8 @@ export interface BatterySwapUser {
   station_ids?: string[];
   login_voice_enabled?: boolean;
   portal_access?: StaffPortalKey[];
+  /** PUE permissions this role holds (pue.*), from GET /my-permissions. Absent until first loaded. */
+  permissions?: string[];
 }
 
 interface AuthState {
@@ -59,6 +62,10 @@ export const useBatterySwapAuthStore = defineStore('battery-swap-auth', {
   }),
 
   getters: {
+    /** True when the role holds any one of the permissions. Hides controls only; the server enforces. */
+    can: (s) => (needs: string | readonly string[]): boolean => allows(s.user?.permissions, needs),
+    /** False until the permission list has loaded, so a screen can wait instead of flashing as empty. */
+    permissionsLoaded: (s) => Array.isArray(s.user?.permissions),
     isAuthenticated: (s) => Boolean(s.accessToken && s.user && canUsePue(s.user)),
     displayName: (s) => s.user?.full_name || (s.user?.email ? s.user.email.split('@')[0] : 'Operations Officer'),
     roleLabel: (s) => {
@@ -91,6 +98,7 @@ export const useBatterySwapAuthStore = defineStore('battery-swap-auth', {
           } else if (canUsePue(user)) {
             this.accessToken = token;
             this.user = user;
+            void this.refreshPermissions();
           } else {
             this.logout();
           }
@@ -110,12 +118,27 @@ export const useBatterySwapAuthStore = defineStore('battery-swap-auth', {
         console.warn('[BatterySwapAuth] Failed to persist session:', err);
       }
       if (renewal) storeRefresh({ refreshToken: renewal.refreshToken ?? null, expiresAt: renewal.expiresAt ?? null });
+      void this.refreshPermissions();
     },
 
     /** A renewed token arrived (from the session keeper, or from another tab). */
     applyRefreshed(token: string, user: Partial<BatterySwapUser> | null) {
       this.accessToken = token;
       if (user && this.user) this.user = { ...this.user, ...user } as BatterySwapUser;
+    },
+
+    /** Fetch what this role may do. On failure the last known list stays, or none, so nothing extra is shown. */
+    async refreshPermissions() {
+      if (!this.accessToken || !this.user) return;
+      try {
+        const { pueApi } = await import('../services/pue-api.js');
+        const permissions = (await pueApi.getMyPermissions()) as string[];
+        if (!this.user) return;
+        this.user = { ...this.user, permissions };
+        localStorage.setItem(USER_KEY, JSON.stringify(this.user));
+      } catch (err) {
+        console.warn('[BatterySwapAuth] Could not load permissions:', err);
+      }
     },
 
     logout() {
