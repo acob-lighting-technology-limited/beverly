@@ -3,6 +3,26 @@
 .app.compact .subnav { margin-block: 0 4px; padding: 3px; }
 .app.compact .subnav a { height: 28px; padding-inline: 12px; font-size: 12px; }
 
+/* Top bar, account chip and main navigation */
+.app.compact .br { gap: 8px; }
+.app.compact .br .bmark { width: 24px; height: 24px; }
+.app.compact .br-name { font-size: 16px; }
+.app.compact .br-crumb { font-size: 12px; }
+.app.compact .acct-chip { height: 34px; padding: 2px 10px 2px 2px; gap: 8px; }
+.app.compact .tbar .acct-avatar { width: 28px; height: 28px; font-size: 12px; }
+.app.compact .acct-meta small { display: none; }
+.app.compact .sidebar--battery-swap { margin: 2px 8px calc(4px + env(safe-area-inset-bottom, 0px)); padding: 3px; }
+.app.compact .rail-item { height: 36px; }
+.app.compact .rail-item .i { width: 16px; height: 16px; }
+@media (min-width: 640px) {
+  .app.compact .tbar { padding: 4px 14px 2px 12px; }
+  .app.compact .subnav { margin: 0 14px 4px 12px; max-width: calc(100% - 26px); }
+  .app.compact .sidebar--battery-swap { width: 48px; margin: 0 0 0 8px; padding: 8px 5px; gap: 4px; border-radius: 24px; }
+  .app.compact .rail-logo { width: 26px; height: 26px; margin: 0 auto 4px; }
+  .app.compact .rail-item { width: 36px; }
+  .app.compact .rail-item .i { width: 18px; height: 18px; }
+}
+
 .app.compact .reg { padding: 2px 14px 20px 12px; max-width: none; }
 .app.compact .reg-head, .app.compact .dash-head { align-items: center; gap: 10px; margin: 0 0 8px; }
 .app.compact .reg-title { font-size: 20px; letter-spacing: -.02em; }
@@ -70,5 +90,6 @@
 .app.compact .appliance-insights .insight-trend .tc-svg { max-height: 180px; }
 
 @media (pointer: coarse) {
-  .app.compact .reg-btn, .app.compact .reg-input, .app.compact .reg-tab, .app.compact .reg-choice, .app.compact .subnav a, .app.compact .sales-overdue { min-height: 44px; }
+  .app.compact .reg-btn, .app.compact .reg-input, .app.compact .reg-tab, .app.compact .reg-choice, .app.compact .subnav a, .app.compact .sales-overdue, .app.compact .acct-chip, .app.compact .rail-item { min-height: 44px; }
+  .app.compact .rail-item { min-width: 44px; }
 }

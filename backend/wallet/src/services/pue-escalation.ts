@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
-import { mapDbError, PueApplianceError } from './pue-appliances.js';
+import { mapDbError, namedCustomer, PueApplianceError } from './pue-appliances.js';
 import { readAll } from './pue-analytics.js';
 import { listTechnicians } from './pue-stock.js';
 
@@ -127,14 +127,18 @@ export async function runEscalation(today: string) {
 export async function listEscalations(today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos' }).format(new Date())) {
     const [cases, unpaid] = await Promise.all([
         adminClient.from('pue_appliance_recovery_cases')
-            .select('*, pue_appliance_sales(station_id, meter_id, contact_phone, customers(full_name, phone), pue_appliances(serial_number))')
+            .select('*, pue_appliance_sales(station_id, meter_id, contact_phone, customers(full_name, name, customer_name, phone), pue_appliances(serial_number))')
             .not('stage', 'is', null).in('status', OPEN).order('stage_entered_on').limit(500),
         unpaidMonths(today),
     ]);
     if (cases.error) throw mapDbError(cases.error);
     const owed = new Map<string, number>();
     for (const row of unpaid.rows) owed.set(row.sale_id, (owed.get(row.sale_id) ?? 0) + Number(row.amount_minor) - Number(row.paid_minor));
-    return (cases.data ?? []).map((item) => ({ ...item, overdueMinor: owed.get(item.sale_id) ?? 0 }));
+    return (cases.data ?? []).map((item) => ({
+        ...item,
+        pue_appliance_sales: item.pue_appliance_sales && { ...item.pue_appliance_sales, customers: namedCustomer(item.pue_appliance_sales.customers) },
+        overdueMinor: owed.get(item.sale_id) ?? 0,
+    }));
 }
 
 export const escalationUpdateSchema = z.object({
