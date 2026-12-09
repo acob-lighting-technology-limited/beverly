@@ -76,14 +76,13 @@
           </div>
           <span class="source source--ok">Beverly database</span>
         </div>
-        <TrendChart
+        <ColumnChart
           v-if="a"
           :labels="a.daily.map((d) => d.date)"
-          :bars="a.daily.map((d) => d.sales)"
-          :line="a.daily.map((d) => d.collectedMinor)"
-          bar-label="Sold"
-          line-label="Collected"
-          :line-format="naira"
+          :series="[
+            { label: 'Sold', values: a.daily.map((d) => d.sales) },
+            { label: 'Collected', values: a.daily.map((d) => d.collectedMinor), format: naira, short: nairaShort }
+          ]"
         />
         <p v-else class="panel-empty">{{ loading ? "Loading…" : "No data to chart." }}</p>
       </article>
@@ -158,7 +157,7 @@
 /** Appliances dashboard: real figures from Beverly's records, with insights and the way in to each appliance screen. */
 import { computed, onMounted, ref } from "vue";
 import PeriodPicker from "../charts/PeriodPicker.vue";
-import TrendChart from "../charts/TrendChart.vue";
+import ColumnChart from "../charts/ColumnChart.vue";
 import InsightList from "../charts/InsightList.vue";
 import { usePueAnalyticsStore } from "../stores/pue-analytics-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
@@ -173,6 +172,7 @@ const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
 const a = computed(() => store.appliances);
 const loading = computed(() => store.appliancesLoading);
 const naira = (minor) => nairaFromMinor(minor);
+const nairaShort = (minor) => { const n = Number(minor) / 100; return n >= 1e6 ? `₦${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `₦${Math.round(n / 1e3)}k` : `₦${Math.round(n)}`; };
 const show = (value) => (value === null || value === undefined ? "—" : String(value));
 
 const owedNote = computed(() => {
