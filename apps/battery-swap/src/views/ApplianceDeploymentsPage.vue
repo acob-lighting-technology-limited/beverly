@@ -86,7 +86,7 @@ const EMPTY = { pending: "No sales are waiting for delivery", scheduled: "No del
 
 const ops = usePueOperationsStore();
 const auth = useBatterySwapAuthStore();
-const canEdit = computed(() => ["super-admin", "operations-manager", "operations-officer"].includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.deployments.manage"));
 const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Lagos" }).format(new Date());
 const tab = ref("pending");
 const items = computed(() => ops.data.deployments?.items ?? []);

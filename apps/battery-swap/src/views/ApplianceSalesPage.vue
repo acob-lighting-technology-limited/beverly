@@ -7,8 +7,8 @@
       </div>
       <div class="sales-row-actions">
       <button type="button" class="reg-btn" data-testid="open-recovery-worklist" @click="openRecoveryWorklist">Recovery worklist</button>
-      <button v-if="isSuperAdmin" type="button" class="reg-btn" data-testid="open-finance-exceptions" @click="openFinanceExceptions">Finance exceptions</button>
-      <button v-if="canEdit && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-add" @click="openSell">Sell an appliance</button>
+      <button v-if="canReviewFinance" type="button" class="reg-btn" data-testid="open-finance-exceptions" @click="openFinanceExceptions">Finance exceptions</button>
+      <button v-if="canSell && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-add" @click="openSell">Sell an appliance</button>
       </div>
     </header>
 
@@ -87,7 +87,7 @@
               <td class="sale-cell--actions">
                 <div class="sales-row-actions">
                   <button type="button" class="reg-btn" :disabled="store.salesLoading" :data-testid="'asale-view-' + sale.id" @click="openDetail(sale.id)">Details</button>
-                  <button v-if="canEdit && sale.status === 'active'" type="button" class="reg-btn reg-btn--primary" :disabled="store.salesLoading" :data-testid="'asale-pay-' + sale.id" @click="openPay(sale)">Collect payment</button>
+                  <button v-if="canPay && sale.status === 'active'" type="button" class="reg-btn reg-btn--primary" :disabled="store.salesLoading" :data-testid="'asale-pay-' + sale.id" @click="openPay(sale)">Collect payment</button>
                 </div>
               </td>
             </tr>
@@ -98,7 +98,7 @@
         <p class="reg-empty-title">{{ hasSaleFilters ? 'No matching records' : repayments ? 'No repayment plans found' : 'No appliance sales yet' }}</p>
         <p class="reg-empty-note">{{ hasSaleFilters ? 'Try a different search or clear the filters.' : repayments ? 'Create an instalment sale from Appliance sales.' : 'Add a catalogue item and unit before recording a sale.' }}</p>
         <button v-if="hasSaleFilters" type="button" class="reg-btn" data-testid="asale-clear-filters" @click="clearSaleFilters">Clear filters</button>
-        <button v-else-if="canEdit && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-empty-sell" @click="openSell">Sell an appliance</button>
+        <button v-else-if="canSell && !repayments" type="button" class="reg-btn reg-btn--primary" data-testid="asale-empty-sell" @click="openSell">Sell an appliance</button>
       </div>
     </div>
 
@@ -406,7 +406,7 @@
           </section>
           <div v-show="detailSection === 'Overview'">
           <section class="app-customer-bio" data-testid="asale-customer-bio"><h3 class="live-sub">Customer account</h3><dl><div><dt>Name</dt><dd>{{ detail.customers?.full_name ?? '—' }}</dd></div><div><dt>Phone</dt><dd>{{ detail.customers?.phone || detail.contact_phone || '—' }}</dd></div><div><dt>Email</dt><dd data-testid="asale-email">{{ detail.customers?.email || detail.contact_email || '—' }}</dd></div><div><dt>Station ID</dt><dd>{{ detail.station_id ?? '—' }}</dd></div><div><dt>Meter</dt><dd>{{ detail.meter_id ?? '—' }}</dd></div><div><dt>All account meters</dt><dd>{{ detail.accountMeters?.join(', ') || '—' }}</dd></div><div><dt>Account status</dt><dd>{{ detail.customers?.status ?? '—' }}</dd></div></dl>
-          <template v-if="canEdit && !detail.customers?.email">
+          <template v-if="canSell && !detail.customers?.email">
             <button v-if="!emailEdit.open" type="button" class="reg-btn" data-testid="asale-email-edit" @click="editEmail">{{ detail.contact_email ? 'Edit email' : 'Add email' }}</button>
             <div v-else class="reg-field">
               <label class="reg-label" for="asale-email-input">Contact email for this sale</label>
@@ -430,9 +430,9 @@
           </div>
           <div v-show="detailSection === 'Payments'">
           <h3 class="live-sub">Payments</h3>
-          <button v-if="canEdit && detail.status === 'active'" class="reg-btn reg-btn--primary" type="button" data-testid="repayment-collect-from-plan" @click="openPay(detail)">Collect payment</button>
+          <button v-if="canPay && detail.status === 'active'" class="reg-btn reg-btn--primary" type="button" data-testid="repayment-collect-from-plan" @click="openPay(detail)">Collect payment</button>
           <p v-if="detail.contact_phone" class="reg-help" data-testid="asale-saved-contact">Appliance contact: <a :href="`tel:${detail.contact_phone}`">{{ detail.contact_phone }}</a></p>
-          <button v-if="canEdit && detail.contact_phone" type="button" class="reg-btn" :disabled="saving" data-testid="asale-sync-phone" @click="syncSalePhone">Sync phone to CRM</button>
+          <button v-if="canSell && detail.contact_phone" type="button" class="reg-btn" :disabled="saving" data-testid="asale-sync-phone" @click="syncSalePhone">Sync phone to CRM</button>
           <ul v-if="detail.payments.length" class="swap-receipt" data-testid="asale-payments">
             <li v-for="p in detail.payments" :key="p.id">{{ nairaFromMinor(p.amount_minor) }} by {{ p.method }}{{ p.reference ? ` (${p.reference})` : '' }} · {{ formatPueDate(p.created_at) }} <a v-if="p.receiptUrl" :href="p.receiptUrl" target="_blank" rel="noopener">View receipt</a></li>
           </ul>
@@ -469,7 +469,7 @@
               <small> · {{ event.notified_at ? 'Customer inbox updated' : 'Customer notice pending' }}</small>
             </li>
           </ul>
-          <div v-if="canEdit && detail.status === 'cancelled'" class="swap-cancel">
+          <div v-if="canRecover && detail.status === 'cancelled'" class="swap-cancel">
             <h3 class="live-sub">Resume collections</h3>
             <p class="reg-help">Recorded payments and original due dates carry forward. Overdue months remain overdue. The same appliance and account meter must still be available.</p>
             <label class="reg-label" for="resume-reason">Reason for resuming</label>
@@ -483,7 +483,7 @@
               <p v-if="item.promised_on">Payment promised {{ formatPueDate(item.promised_on) }}</p>
               <p v-if="item.visit_on">Visit scheduled {{ formatPueDate(item.visit_on) }}</p>
               <p v-if="item.resolution">{{ item.resolution }}</p>
-              <button v-if="canEdit && !['resolved', 'cancelled'].includes(item.status)" type="button" class="reg-btn" :data-testid="'recovery-edit-' + item.id" @click="editRecovery(item)">Update case</button>
+              <button v-if="canRecover && !['resolved', 'cancelled'].includes(item.status)" type="button" class="reg-btn" :data-testid="'recovery-edit-' + item.id" @click="editRecovery(item)">Update case</button>
             </li>
           </ul>
           <p v-else class="reg-help">No recovery cases recorded.</p>
@@ -503,7 +503,7 @@
               <button type="button" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="recovery-edit-save" @click="saveRecovery">Save case</button>
             </div>
           </div>
-          <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
+          <div v-if="canRecover && detail.status === 'active'" class="swap-cancel">
             <h3 class="live-sub">Overdue and recovery</h3>
             <select v-model="recovery.caseType" class="reg-input" data-testid="recovery-type"><option value="overdue">Overdue follow-up</option><option value="cancellation">Cancellation review</option><option value="repossession">Repossession case</option></select>
             <input v-model="recovery.reason" class="reg-input" placeholder="Reason and customer contact notes" data-testid="recovery-reason" />
@@ -517,7 +517,7 @@
             <button type="button" class="reg-btn" data-testid="meter-action-save" @click="submitMeterAction">Create provider request</button>
           </div>
 
-          <div v-if="canEdit && detail.status === 'active'" class="swap-cancel">
+          <div v-if="canRecover && detail.status === 'active'" class="swap-cancel">
             <SerialScanner testid="aend" label="Scan returned unit" @scan="checkReturned" />
             <p v-if="returnCheck" class="reg-help" role="status" data-testid="aend-scan-result">{{ returnCheck }}</p>
             <label class="reg-label" for="aend-outcome">End this sale</label>
@@ -557,8 +557,10 @@ const accountSearch = ref("");
 let accountSearchTimer;
 const registry = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canSell = computed(() => auth.can("pue.sales.create"));
+const canPay = computed(() => auth.can("pue.payments.record"));
+const canRecover = computed(() => auth.can("pue.recovery.manage"));
+const canReviewFinance = computed(() => auth.can("pue.finance.review"));
 const isSuperAdmin = computed(() => auth.user?.role === "super-admin");
 const METHODS = [["cash", "Cash"], ["transfer", "Bank transfer"], ["pos", "POS"]];
 
@@ -1090,7 +1092,7 @@ onMounted(async () => {
     const id = route.query.sale;
     await openDetail(id);
     const reference = route.query.reference;
-    if (detail.value && typeof reference === "string" && reference.startsWith("pue-appliance-") && canEdit.value) {
+    if (detail.value && typeof reference === "string" && reference.startsWith("pue-appliance-") && canPay.value) {
       try {
         const outcome = await store.verifyPaystack(id);
         detail.value = outcome.sale;

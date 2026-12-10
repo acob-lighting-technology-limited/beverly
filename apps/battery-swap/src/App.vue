@@ -71,6 +71,7 @@ import { useBatterySwapAuthStore } from './stores/auth';
 import { SESSION_EXPIRED_EVENT } from './services/pue-api.js';
 import { SESSION_REFRESHED_EVENT, startSessionKeeper, stopSessionKeeper } from './lib/session.js';
 import { loadTheme, palette, pueLogo, theme } from './lib/theme.js';
+import { SCREEN_NEEDS } from './lib/pue-permissions.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -127,10 +128,15 @@ const GROUPS: Group[] = [
 
 // Hub is always shown; the rest follows the workspace being used (battery swap or appliances).
 const currentArea = computed(() => String(route.meta?.area || 'battery'));
-const groups = computed(() => GROUPS.filter((g) => g.area === 'all' || g.area === currentArea.value));
+// Hide the screens the signed-in role has no permission for, and any section left with none.
+const visibleScreens = (g: Group) => g.screens.filter((s) => auth.can(SCREEN_NEEDS[s.to] ?? []));
+const groups = computed(() => GROUPS
+  .filter((g) => g.area === 'all' || g.area === currentArea.value)
+  .map((g) => ({ ...g, screens: visibleScreens(g) }))
+  .filter((g) => g.screens.length));
 const currentPath = computed(() => route.path);
 const currentGroupId = computed(() => GROUPS.find((g) => g.screens.some((s) => s.to === currentPath.value))?.id);
-const subnav = computed(() => GROUPS.find((g) => g.id === currentGroupId.value)?.screens ?? []);
+const subnav = computed(() => groups.value.find((g) => g.id === currentGroupId.value)?.screens ?? []);
 const liveBikesCount = computed(() => live.counts.online);
 const areaLabel = computed(() => (currentArea.value === 'appliances' ? 'Appliances' : 'Battery swap'));
 const pageTitle = computed(() => String(route.meta?.title || 'Beverly PUE'));

@@ -21,6 +21,7 @@ import ForgotPasswordView from '../views/ForgotPasswordView.vue';
 import ResetPasswordView from '../views/ResetPasswordView.vue';
 import PueHubView from '../views/PueHubView.vue';
 import { useBatterySwapAuthStore } from '../stores/auth';
+import { SCREEN_NEEDS } from '../lib/pue-permissions.js';
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/hub' },
@@ -144,6 +145,13 @@ router.beforeEach((to, _from, next) => {
   }
 
   if (to.path === '/login' && auth.isAuthenticated) {
+    return next({ path: '/hub' });
+  }
+
+  // A role without the permission for a screen goes back to the hub. Wait for the list first, so a
+  // page refresh does not bounce someone who is allowed. The server still refuses what they cannot use.
+  const needs = SCREEN_NEEDS[to.path];
+  if (needs && auth.permissionsLoaded && !auth.can(needs)) {
     return next({ path: '/hub' });
   }
 

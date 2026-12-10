@@ -10,11 +10,13 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { applianceAnalytics, PueAnalyticsError, swapAnalytics } from '../services/pue-analytics.js';
+import { requirePuePermission } from '../services/pue-access.js';
 
 const query = z.object({ days: z.coerce.number().int().refine((n) => [7, 14, 30, 90, 180, 365].includes(n), 'Choose 7, 14, 30, 90, 180 or 365 days.').default(30) });
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
         if (error instanceof PueAnalyticsError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });

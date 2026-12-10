@@ -30,7 +30,7 @@ import { z } from 'zod';
 import { logAction } from '../services/audit.js';
 import { adminClient } from '../db/supabase.js';
 import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
-import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { requirePuePermission } from '../services/pue-access.js';
 import { closeTransfer, dispatchAppliance, inspectAppliance, listInspectionQueue, listStockCounts, listStockLevels, listTechnicians, listTransfers, recordStockCount, setStockMinimum } from '../services/pue-stock.js';
 import { customerRisk, getSummarySettings, managementView, updateSummarySettings } from '../services/pue-management.js';
 import { listDeployments, moveDeployment } from '../services/pue-deployment.js';
@@ -56,15 +56,11 @@ const paging = z.object({
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
         if (error instanceof PueApplianceError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
         throw error;
-    };
-    const operatorOnly = (role: string, reply: FastifyReply) => {
-        if (PUE_OPERATOR_ROLES.has(role)) return true;
-        reply.code(403).send({ error: 'forbidden', message: 'Your role cannot change appliances.' });
-        return false;
     };
     const audit = (req: { actor?: { userId: string; role: string }; ip: string }, action: string, targetType: string, targetId: string, after?: Record<string, unknown>) =>
         logAction({ actorUserId: req.actor!.userId, actorType: 'staff', actorRole: req.actor!.role, ip: req.ip, action, targetType, targetId, ...(after ? { after } : {}) });
@@ -76,7 +72,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     fastify.patch('/appliance-payment-settings', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
         const actor = req.actor!;
-        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can change appliance payment settings.' });
         try {
             const settings = await updateAppliancePaymentSettings(req.body, actor.userId);
             await audit(req, 'pue.appliance_payment_settings.updated', 'pue_settings', 'appliance_manual_repayments_enabled', settings);
@@ -102,7 +97,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliances/:resource', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { resource } = req.params as { resource: string };
         if (!isApplianceResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown appliance list.' });
         try {
@@ -114,7 +108,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliances/units/import', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const result = await importApplianceUnits(req.body, actor.userId);
             await audit(req, 'pue.appliance_units.imported', 'pue_appliance_units', 'bulk', { imported: result.imported });
@@ -123,8 +116,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.patch('/appliances/:resource/:id', async (req, reply) => {
-        const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { resource, id } = req.params as { resource: string; id: string };
         if (!isApplianceResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown appliance list.' });
         try {
@@ -150,7 +141,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         if ((req.body as { overdueAction?: string } | null)?.overdueAction === 'disconnect' && actor.role !== 'super-admin') {
             return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can enable overdue meter-disconnect requests.' });
         }
@@ -165,7 +155,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales/:id/payment', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const key = requireIdempotencyKey(req.headers['idempotency-key']);
@@ -178,7 +167,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales/:id/scheduled-payment', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             await recordScheduledPayment(id, req.body, requireIdempotencyKey(req.headers['idempotency-key']), actor.userId);
@@ -188,7 +176,7 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
     fastify.post('/appliance-sales/:id/paystack', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
-        const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
+        const actor = req.actor!;
         const { id } = req.params as { id: string };
         try {
             const { instalmentIds, channel, email } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24), channel: z.enum(['ussd', 'bank_transfer']).optional(), email: emailAddress.optional() }).parse(req.body);
@@ -199,15 +187,12 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
     fastify.post('/appliance-sales/:id/paystack/verify', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
-        if (!operatorOnly(req.actor!.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         const { reference } = z.object({ reference: z.string().max(100).optional() }).parse(req.body ?? {});
         try { return { ok: true, ...(await verifyAppliancePaystack(id, true, reference)), sale: await getApplianceSale(id) }; } catch (error) { return fail(reply, error); }
     });
 
     fastify.patch('/appliance-sales/:id/contact', async (req, reply) => {
-        const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             await updateSaleContact(id, req.body);
@@ -218,7 +203,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales/:id/crm-phone-sync', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');
-        if (!operatorOnly(req.actor!.role, reply)) return undefined;
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
         const status = await syncPueCrmPhone(id);
         await audit(req, 'pue.crm_phone.sync', 'pue_appliance_sale', id, { status });
@@ -255,8 +239,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.post('/appliance-sales/:id/receipt-upload', async (req, reply) => {
-        const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const { id } = req.params as { id: string };
             const body = z.object({ fileName: z.string().min(1).max(180), contentType: z.string().min(3).max(100) }).parse(req.body);
@@ -270,12 +252,11 @@ const route: FastifyPluginAsync = async (fastify) => {
         catch (error) { return fail(reply, error); }
     });
     fastify.post('/appliance-sales/:id/recovery-cases', async (req, reply) => {
-        const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
+        const actor = req.actor!;
         const { id } = req.params as { id: string };
         try { const item = await createRecoveryCase(id, req.body, actor.userId); await audit(req, 'pue.appliance_recovery.opened', 'pue_appliance_sale', id); return reply.code(201).send({ ok: true, item }); } catch (error) { return fail(reply, error); }
     });
     fastify.patch('/appliance-recovery-cases/:id', async (req, reply) => {
-        const actor = req.actor!; if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try { const item = await updateRecoveryCase(id, req.body); await audit(req, 'pue.appliance_recovery.updated', 'pue_appliance_recovery_case', id); return { ok: true, item }; } catch (error) { return fail(reply, error); }
     });
@@ -288,7 +269,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales/:id/resume', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const sale = await resumeApplianceSale(id, req.body, actor.userId);
@@ -299,7 +279,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-sales/:id/end', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const { sale, reason } = await endApplianceSale(id, req.body, actor.userId);
@@ -312,7 +291,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/appliance-faults', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const fault = await createFault(req.body, actor.userId) as { id: string };
             await audit(req, 'pue.appliance_fault.reported', 'pue_appliance_fault', fault.id);
@@ -321,8 +299,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.patch('/appliance-faults/:id', async (req, reply) => {
-        const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const assigns = Boolean((req.body as { assignedTo?: string | null } | null)?.assignedTo);
@@ -341,7 +317,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     const write = (path: string, action: string, targetType: string, run: (body: unknown, actorId: string, id: string) => Promise<{ target: string; result: unknown }>) =>
         fastify.post(path, async (req, reply) => {
             const actor = req.actor!;
-            if (!operatorOnly(actor.role, reply)) return undefined;
             try {
                 const { target, result } = await run(req.body, actor.userId, (req.params as { id?: string }).id ?? '');
                 await audit(req, action, targetType, target, req.body as Record<string, unknown>);
@@ -354,7 +329,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     read('/appliance-summary-settings', 'settings', () => getSummarySettings());
     fastify.patch('/appliance-summary-settings', async (req, reply) => {
         const actor = req.actor!;
-        if (actor.role !== 'super-admin') return reply.code(403).send({ error: 'forbidden', message: 'Only a super admin can turn the weekly summary on or off.' });
         try {
             const settings = await updateSummarySettings(req.body, actor.userId);
             await audit(req, 'pue.appliance_summary_settings.updated', 'pue_settings', 'appliance_weekly_summary_enabled', settings);

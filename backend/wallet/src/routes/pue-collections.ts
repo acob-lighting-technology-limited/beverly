@@ -10,7 +10,7 @@
  */
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { logAction } from '../services/audit.js';
-import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { requirePuePermission } from '../services/pue-access.js';
 import { PueApplianceError } from '../services/pue-appliances.js';
 import { decideDisconnect, getStageDays, listEscalations, updateEscalation, updateStageDays } from '../services/pue-escalation.js';
 import { impactReport, impactSeries } from '../services/pue-impact.js';
@@ -18,6 +18,7 @@ import { revenueReport } from '../services/pue-revenue.js';
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
         if (error instanceof PueApplianceError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
@@ -38,7 +39,6 @@ const route: FastifyPluginAsync = async (fastify) => {
     read('/appliance-impact/:saleId', async (req) => ({ series: await impactSeries((req.params as { saleId: string }).saleId) }));
 
     fastify.patch('/escalations/:id', async (req, reply) => {
-        if (!PUE_OPERATOR_ROLES.has(req.actor!.role)) return forbidden(reply, 'Your role cannot change collections.');
         const { id } = req.params as { id: string };
         try {
             const item = await updateEscalation(id, req.body);
@@ -56,7 +56,6 @@ const route: FastifyPluginAsync = async (fastify) => {
         } catch (error) { return fail(reply, error); }
     });
     fastify.patch('/escalation-settings', async (req, reply) => {
-        if (req.actor!.role !== 'super-admin') return forbidden(reply, 'Only a super admin can change the stage days.');
         try {
             const settings = await updateStageDays(req.body, req.actor!.userId);
             await audit(req, 'pue.appliance_escalation_settings.updated', 'pue_settings', 'appliance_escalation_days');

@@ -246,6 +246,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
+import { REGISTRY_MANAGE } from "../lib/pue-permissions.js";
 import { vDialogFocus } from "../services/dialog-focus.js";
 import { formatPueDate, nairaFromMinor, pueApi } from "../services/pue-api.js";
 import { RESOURCES, formToBody, initialForm, validateForm } from "../services/registry-config.js";
@@ -255,9 +256,8 @@ const route = useRoute();
 const store = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
 
-/** Mirrors backend PUE_OPERATOR_ROLES; the server enforces it regardless. */
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+/** Mirrors the backend permission for each list; the server enforces it regardless. */
+const canEdit = computed(() => auth.can(REGISTRY_MANAGE[resource.value] ?? "pue.registry.manage"));
 const canImport = computed(() => canEdit.value && ["riders", "appliance-units"].includes(resource.value));
 
 const resource = computed(() => String(route.meta.resource));

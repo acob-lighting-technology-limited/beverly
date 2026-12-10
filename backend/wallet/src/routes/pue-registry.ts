@@ -15,7 +15,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
 import { logAction } from '../services/audit.js';
-import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { pueGrantsForRole, requirePuePermission } from '../services/pue-access.js';
 import {
     assignBike, createRegistry, endAssignment, importRiders, isRegistryResource, listAssignments, listRegistry,
     PueRegistryError, updateRegistry,
@@ -30,15 +30,11 @@ const paging = z.object({
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
         if (error instanceof PueRegistryError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
         throw error;
-    };
-    const operatorOnly = (role: string, reply: FastifyReply) => {
-        if (PUE_OPERATOR_ROLES.has(role)) return true;
-        reply.code(403).send({ error: 'forbidden', message: 'Your role cannot change the PUE registry.' });
-        return false;
     };
 
     fastify.get('/staff-profile', async (req, reply) => {
@@ -63,6 +59,18 @@ const route: FastifyPluginAsync = async (fastify) => {
         return { ok: true, portal_access: access };
     });
 
+    /** What this signed-in role may do in PUE. The PUE app hides what is not listed; the server still enforces every route. */
+    fastify.get('/my-permissions', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const actor = req.actor;
+        if (!actor?.portalAccess?.includes('pue')) return reply.code(403).send({ error: 'portal_access_denied' });
+        try { return { ok: true, permissions: await pueGrantsForRole(actor.role) }; }
+        catch (error) {
+            req.log.error({ err: error, role: actor.role }, 'PUE permission lookup failed');
+            return reply.code(503).send({ error: 'permission_service_unavailable', message: 'Permissions could not be verified. Try again shortly.' });
+        }
+    });
+
     fastify.get('/registry/:resource', async (req, reply) => {
         const { resource } = req.params as { resource: string };
         if (!isRegistryResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown registry.' });
@@ -71,7 +79,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/registry/:resource', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { resource } = req.params as { resource: string };
         if (!isRegistryResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown registry.' });
         try {
@@ -83,7 +90,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/registry/riders/import', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const result = await importRiders(req.body, actor.userId);
             await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: 'pue.riders.imported', targetType: 'pue_riders', targetId: 'bulk', after: { imported: result.imported } });
@@ -93,7 +99,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.patch('/registry/:resource/:id', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { resource, id } = req.params as { resource: string; id: string };
         if (!isRegistryResource(resource)) return reply.code(404).send({ error: 'not_found', message: 'Unknown registry.' });
         try {
@@ -109,7 +114,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/assignments', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         try {
             const assignment = await assignBike(req.body, actor.userId) as { id: string };
             await logAction({ actorUserId: actor.userId, actorType: 'staff', actorRole: actor.role, ip: req.ip, action: 'pue.bike_assignment.created', targetType: 'pue_bike_assignment', targetId: assignment.id, after: assignment as unknown as Record<string, unknown> });
@@ -119,7 +123,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/assignments/:id/end', async (req, reply) => {
         const actor = req.actor!;
-        if (!operatorOnly(actor.role, reply)) return undefined;
         const { id } = req.params as { id: string };
         try {
             const result = await endAssignment(id, req.body);

@@ -12,6 +12,8 @@ import { stationDisplayLabel } from '@beverly/tokens/station-identity';
 interface PermissionCatalogItem {
     key: string; label: string; group: string;
     risk: 'low' | 'medium' | 'high' | 'critical';
+    /** Beverly products this permission applies to (crm, wallet, pue, call, developer). */
+    products?: string[];
 }
 interface RoleRow {
     role_key: string; role_name: string;
@@ -48,6 +50,16 @@ const permissions = ref<PermissionRow[]>([]);
 const staff       = ref<StaffRow[]>([]);
 const portals     = ref<StaffPortalOption[]>([]);
 const activeTab   = ref<'matrix' | 'staff'>('matrix');
+/* Matrix split by Beverly product. Wallet permissions are shared, so one can appear under several products. */
+const PRODUCT_TABS = [
+    { key: 'all', label: 'All products' },
+    { key: 'crm', label: 'Beverly CRM' },
+    { key: 'wallet', label: 'Wallet Admin' },
+    { key: 'pue', label: 'Beverly PUE' },
+    { key: 'call', label: 'Call Centre' },
+    { key: 'developer', label: 'Developer' },
+] as const;
+const productFilter = ref<string>('all');
 const selectedRole = ref('super-admin');
 const staffSearch  = ref('');
 const staffRole    = ref('');
@@ -78,12 +90,19 @@ let seq = 0;
 const canManage   = computed(() => auth.user?.role === 'super-admin');
 const selRoleRow  = computed(() => roles.value.find(r => r.role_key === selectedRole.value) ?? roles.value[0]);
 const rolePermSet = computed(() => new Set(permissions.value.filter(p => p.role_key === selectedRole.value).map(p => p.route_hash)));
+const visibleCatalog = computed(() => productFilter.value === 'all'
+    ? catalog.value
+    : catalog.value.filter(i => (i.products ?? ['wallet']).includes(productFilter.value)));
+const productTally = computed(() => Object.fromEntries(PRODUCT_TABS.map(tab => {
+    const items = tab.key === 'all' ? catalog.value : catalog.value.filter(i => (i.products ?? ['wallet']).includes(tab.key));
+    return [tab.key, { granted: items.filter(i => rolePermSet.value.has(i.key)).length, total: items.length }];
+})) as Record<string, { granted: number; total: number }>);
 const grouped     = computed(() => {
     const m = new Map<string, PermissionCatalogItem[]>();
-    for (const i of catalog.value) { if (!m.has(i.group)) m.set(i.group, []); m.get(i.group)!.push(i); }
+    for (const i of visibleCatalog.value) { if (!m.has(i.group)) m.set(i.group, []); m.get(i.group)!.push(i); }
     return [...m.entries()].map(([g, items]) => ({ g, items }));
 });
-const coverage    = computed(() => catalog.value.length ? Math.round((rolePermSet.value.size / catalog.value.length) * 100) : 0);
+const coverage    = computed(() => visibleCatalog.value.length ? Math.round((visibleCatalog.value.filter(i => rolePermSet.value.has(i.key)).length / visibleCatalog.value.length) * 100) : 0);
 const filteredStaff = computed(() => {
     let s = staff.value;
     if (staffRole.value) s = s.filter(u => u.role_key === staffRole.value);
@@ -92,7 +111,7 @@ const filteredStaff = computed(() => {
 });
 const riskCounts = computed(() => {
     const out = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const i of catalog.value) if (rolePermSet.value.has(i.key)) (out as any)[i.risk]++;
+    for (const i of visibleCatalog.value) if (rolePermSet.value.has(i.key)) (out as any)[i.risk]++;
     return out;
 });
 const staffByRole = computed(() => {
@@ -874,6 +893,20 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
             </div>
           </div>
 
+          <!-- Product filter: CRM, Wallet Admin, PUE and Call Centre each get their own view of the matrix -->
+          <div class="ac-product-tabs" role="tablist" aria-label="Filter permissions by Beverly product">
+            <button
+              v-for="tab in PRODUCT_TABS" :key="tab.key" type="button" role="tab"
+              :aria-selected="productFilter === tab.key"
+              :class="['ac-product-tab', productFilter === tab.key && 'is-on']"
+              :data-testid="`roles-product-${tab.key}`"
+              @click="productFilter = tab.key"
+            >
+              {{ tab.label }}
+              <span class="ac-product-tally">{{ productTally[tab.key]?.granted ?? 0 }}/{{ productTally[tab.key]?.total ?? 0 }}</span>
+            </button>
+          </div>
+
           <!-- Locked notice -->
           <div v-if="selectedRole === 'super-admin'" class="ac-locked-bar">
             <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/></svg>
@@ -1433,6 +1466,11 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
 .ac-tab svg { width: 15px; height: 15px; flex-shrink: 0; }
 .ac-tab:hover { color: var(--text-dim); background: var(--surface-2); }
 .ac-tab--on { color: var(--text); }
+.ac-product-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.ac-product-tab { display: inline-flex; align-items: center; gap: .5rem; padding: .4rem .75rem; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-2, var(--text)); font-size: var(--t-xs); font-weight: 600; cursor: pointer; }
+.ac-product-tab:hover { border-color: var(--brand); }
+.ac-product-tab.is-on { background: var(--brand-glow); border-color: var(--brand); color: var(--brand); }
+.ac-product-tally { font-variant-numeric: tabular-nums; font-weight: 500; opacity: .75; }
 .ac-tab--on::after {
   content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px;
   background: var(--brand); border-radius: 2px 2px 0 0;

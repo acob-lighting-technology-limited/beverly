@@ -9,6 +9,14 @@ const db = vi.hoisted(() => ({
 const audit = vi.hoisted(() => ({ log: vi.fn(async () => true) }));
 
 vi.mock('../../services/audit.js', () => ({ logAction: audit.log }));
+vi.mock('../../services/rbac.js', async (importOriginal) => {
+    const rbac = await importOriginal<typeof import('../../services/rbac.js')>();
+    return {
+        ...rbac,
+        // Grants for a role come from the shipped defaults, the same sets migration 20261212100000 seeds.
+        permissionsForRole: async (role: string) => new Set(role === 'super-admin' ? rbac.PERMISSION_CATALOG.map((p) => p.key) : rbac.DEFAULT_ROLE_PERMISSIONS[role] ?? []),
+    };
+});
 vi.mock('../../db/supabase.js', () => ({
     adminClient: {
         from: (table: string) => {
@@ -44,6 +52,33 @@ const send = (instance: Awaited<ReturnType<typeof app>>, method: 'GET' | 'POST' 
 const auditActions = () => audit.log.mock.calls.map(([e]) => (e as { action: string }).action);
 
 beforeEach(() => { vi.clearAllMocks(); db.result = { data: null, error: null }; db.calls = []; });
+
+describe('my permissions', () => {
+    it('lists only the pue permissions of the role, so the app can hide what is refused', async () => {
+        const server = await app('account');
+        try {
+            const response = await send(server, 'GET', '/my-permissions');
+            expect(response.statusCode).toBe(200);
+            expect(response.headers['cache-control']).toBe('no-store');
+            const { permissions } = response.json() as { permissions: string[] };
+            expect(permissions).toContain('pue.sales.view');
+            expect(permissions).not.toContain('pue.sales.create');
+            expect(permissions.every((key) => key.startsWith('pue.'))).toBe(true);
+        } finally { await server.close(); }
+    });
+    it('gives a super admin every pue permission', async () => {
+        const server = await app('super-admin');
+        try {
+            const { permissions } = (await send(server, 'GET', '/my-permissions')).json() as { permissions: string[] };
+            expect(permissions).toEqual(expect.arrayContaining(['pue.settings.manage', 'pue.battery.operate']));
+        } finally { await server.close(); }
+    });
+    it('refuses staff without the PUE portal', async () => {
+        const server = await app('account', ['crm']);
+        try { expect((await send(server, 'GET', '/my-permissions')).statusCode).toBe(403); }
+        finally { await server.close(); }
+    });
+});
 
 it('returns the shared profile photo of the signed-in PUE staff member', async () => {
     const server = await app('operations-officer');
@@ -121,7 +156,8 @@ describe('registry writes', () => {
             const response = await send(instance, 'POST', '/registry/bikes', { serialNumber: 'BIKE-001' });
             expect(response.statusCode).toBe(403);
             expect(db.calls).toEqual([]);
-            expect(audit.log).not.toHaveBeenCalled();
+            // The refusal itself is audited; nothing else is.
+            expect(audit.log.mock.calls.map(([e]) => (e as { action: string }).action)).toEqual(['access.permission_denied']);
         } finally { await instance.close(); }
     });
     it('rejects unknown fields, so a caller cannot set created_by or ids', async () => {
