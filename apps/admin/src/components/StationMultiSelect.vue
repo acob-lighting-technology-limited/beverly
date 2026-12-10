@@ -31,6 +31,11 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const query = ref('');
 const allStations = computed(() => props.modelValue.includes('*'));
+const activeCount = computed(() => all.value.filter((s) => s.status === 'active').length);
+const selected = computed(() => props.modelValue.filter((id) => id !== '*'));
+function labelFor(id: string) {
+    return stationDisplayLabel(all.value.find((s) => s.stationId === id)?.name || id);
+}
 
 const filtered = computed<Station[]>(() => {
     const q = query.value.trim().toLowerCase();
@@ -67,6 +72,15 @@ function toggle(id: string) {
     emit('update:modelValue', selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]);
 }
 
+function selectShown() {
+    if (props.disabled) return;
+    emit('update:modelValue', [...new Set([...selected.value, ...filtered.value.map((s) => s.stationId)])]);
+}
+
+function clearAll() {
+    if (!props.disabled) emit('update:modelValue', []);
+}
+
 function toggleAll() {
     if (props.disabled) return;
     emit('update:modelValue', allStations.value ? [] : ['*']);
@@ -75,235 +89,103 @@ function toggleAll() {
 
 <template>
   <div class="msel" :class="{ 'msel--disabled': disabled }">
-    <label class="msel-row msel-all">
-      <input type="checkbox" :checked="allStations" :disabled="disabled" @change="toggleAll" />
-      <span><strong>All Stations</strong><small>Every current and future station</small></span>
+    <label :class="['msel-all', allStations && 'is-on']">
+      <span class="msel-all-text">
+        <strong>All Stations</strong>
+        <small>{{ allStations ? `All ${activeCount || ''} stations, including ones added later` : 'Includes every current and future station' }}</small>
+      </span>
+      <input type="checkbox" class="msel-switch" :checked="allStations" :disabled="disabled" data-testid="station-picker-all" @change="toggleAll" />
     </label>
-    <div class="msel-control">
-      <input
-        class="msel-input"
-        v-model="query"
-        :placeholder="placeholder"
-        :disabled="disabled"
-      />
-      <button v-if="!loading" type="button" class="msel-refresh" title="Refresh station list" @click.stop="load(true)" :disabled="disabled">↻</button>
-      <span v-else class="msel-loading" aria-label="Loading">…</span>
-    </div>
 
-      <div class="msel-pop">
-        <div v-if="error" class="msel-banner msel-banner--err">
-          {{ error }}
-          <button type="button" class="msel-retry" @click.stop="load(true)">Retry</button>
-        </div>
-        <div v-else-if="loading && all.length === 0" class="msel-empty">Loading stations…</div>
-        <ul v-else-if="filtered.length === 0" class="msel-empty">
-          <li class="msel-row msel-row--empty">
-            <span v-if="query">No station matches "{{ query }}".</span>
-            <span v-else>All stations already selected.</span>
-          </li>
-        </ul>
-        <ul v-else class="msel-list">
-          <li
-            v-for="(s, i) in filtered"
-            :key="`${s.oemId}:${s.stationId}`"
-            class="msel-row"
-          >
-            <label>
-              <input type="checkbox" :checked="modelValue.includes(s.stationId)" :disabled="disabled || allStations" @change="toggle(s.stationId)" />
+    <template v-if="!allStations">
+      <div v-if="selected.length" class="msel-chips" aria-label="Selected stations">
+        <button
+          v-for="id in selected"
+          :key="id"
+          type="button"
+          class="msel-chip"
+          :disabled="disabled"
+          :aria-label="`Remove ${labelFor(id)}`"
+          :data-testid="`station-picker-remove-${id}`"
+          @click="toggle(id)"
+        >{{ labelFor(id) }} <span aria-hidden="true">×</span></button>
+      </div>
+
+      <div class="msel-search">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M14 14l4 4" /></svg>
+        <input v-model="query" class="msel-input" :placeholder="placeholder" :disabled="disabled" aria-label="Search stations" data-testid="station-picker-search" />
+        <button type="button" class="msel-refresh" aria-label="Refresh station list" title="Refresh station list" :disabled="disabled || loading" data-testid="station-picker-refresh" @click="load(true)">{{ loading ? '…' : '↻' }}</button>
+      </div>
+
+      <div v-if="error" class="msel-banner" role="alert">
+        {{ error }}
+        <button type="button" class="msel-link" data-testid="station-picker-retry" @click="load(true)">Retry</button>
+      </div>
+      <p v-else-if="loading && all.length === 0" class="msel-empty">Loading stations…</p>
+      <p v-else-if="filtered.length === 0" class="msel-empty">{{ query ? `No station matches "${query}".` : 'No stations available.' }}</p>
+      <ul v-else class="msel-list">
+        <li v-for="s in filtered" :key="`${s.oemId}:${s.stationId}`" :class="['msel-row', modelValue.includes(s.stationId) && 'is-picked']">
+          <label>
+            <input type="checkbox" :checked="modelValue.includes(s.stationId)" :disabled="disabled" :data-testid="`station-picker-option-${s.stationId}`" @change="toggle(s.stationId)" />
+            <span class="msel-text">
               <span class="msel-id">{{ stationDisplayLabel(s.name || s.stationId) }}</span>
               <span v-if="s.oemName" class="msel-name">{{ s.oemName }}</span>
-            </label>
-          </li>
-        </ul>
-        <div class="msel-foot">
-          {{ allStations ? 'All stations selected' : `${modelValue.length} selected` }} · {{ all.length }} stations available
-          <span v-if="!loading && !error" class="msel-foot-meta">live</span>
-        </div>
+            </span>
+          </label>
+        </li>
+      </ul>
+
+      <div class="msel-foot">
+        <span>{{ selected.length }} of {{ activeCount }} selected</span>
+        <span class="msel-foot-actions">
+          <button type="button" class="msel-link" :disabled="disabled || !filtered.length" data-testid="station-picker-select-shown" @click="selectShown">{{ query ? 'Select results' : 'Select all' }}</button>
+          <button type="button" class="msel-link" :disabled="disabled || !selected.length" data-testid="station-picker-clear" @click="clearAll">Clear</button>
+        </span>
       </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.msel { position: relative; }
-.msel--disabled { opacity: 0.6; pointer-events: none; }
-.msel-all { margin-bottom: 8px; border: 1px solid var(--glass-border); background: var(--surface-2); }
-.msel-all span { display: grid; gap: 2px; }
-.msel-all small { color: var(--text-muted); font-size: var(--t-xs); }
+.msel { display: grid; gap: 10px; min-width: 0; container-type: inline-size; }
+.msel--disabled { opacity: .6; pointer-events: none; }
 
-.msel-control {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--r-md);
-  min-height: 44px;
-  cursor: text;
-  align-items: center;
-}
-.msel-control:focus-within {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-glow);
-}
+.msel-all { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); cursor: pointer; }
+.msel-all.is-on { border-color: var(--brand); background: oklch(from var(--brand) l c h / .10); }
+.msel-all-text { display: grid; gap: 2px; }
+.msel-all strong { font-size: var(--t-sm); color: var(--text); }
+.msel-all small { font-size: var(--t-xs); color: var(--text-dim); }
+.msel-switch { appearance: none; position: relative; flex-shrink: 0; width: 44px; height: 26px; margin: 0; border-radius: var(--r-full); background: var(--surface-4); cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
+.msel-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-2); transition: transform var(--dur-fast) var(--ease-out); }
+.msel-switch:checked { background: var(--brand); }
+.msel-switch:checked::after { transform: translateX(18px); }
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 4px 3px 8px;
-  background: oklch(70% 0.19 145 / 0.12);
-  border: 1px solid oklch(70% 0.19 145 / 0.35);
-  border-radius: var(--r-sm);
-  font-size: var(--t-sm);
-  color: var(--text);
-  font-family: var(--font-mono);
-  line-height: 1.4;
-}
-.chip-id { font-weight: 700; }
-.chip-name { color: var(--text-muted); font-family: var(--font-sans); font-weight: 400; font-size: var(--t-xs); }
-.chip-x {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
-  padding: 0 2px;
-  border-radius: 50%;
-}
-.chip-x:hover { color: var(--danger); background: oklch(from var(--danger) l c h / 0.10); }
+.msel-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 84px; overflow-y: auto; }
+.msel-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid oklch(from var(--brand) l c h / .45); border-radius: var(--r-full); background: oklch(from var(--brand) l c h / .14); color: var(--text); font: inherit; font-size: var(--t-xs); font-weight: 600; cursor: pointer; }
+.msel-chip:hover { border-color: var(--danger); }
 
-.msel-input {
-  flex: 1;
-  min-width: 140px;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--t-sm);
-  outline: none;
-  padding: 4px;
-}
-.msel-input::placeholder { color: var(--text-faint); }
+.msel-search { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); color: var(--text-dim); }
+.msel-search:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-glow); }
+.msel-search svg { width: 15px; height: 15px; flex-shrink: 0; }
+.msel-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--t-sm); outline: none; }
+.msel-refresh { width: 30px; height: 30px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-dim); cursor: pointer; }
+.msel-refresh:hover { color: var(--brand-on-surface); background: var(--surface-3); }
 
-.msel-refresh, .msel-loading {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: var(--r-sm);
-  font-size: 14px;
-}
-.msel-refresh:hover { color: var(--brand); background: oklch(70% 0.19 145 / 0.08); }
+.msel-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; max-height: 264px; overflow-y: auto; margin: 0; padding: 2px; list-style: none; }
+.msel-row { border: 1px solid var(--border-strong); border-radius: var(--r-lg); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.msel-row:hover { border-color: var(--brand); }
+.msel-row.is-picked { border-color: var(--brand); background: oklch(from var(--brand) l c h / .12); }
+.msel-row label { display: flex; align-items: center; gap: 10px; height: 100%; padding: 8px 10px; cursor: pointer; }
+.msel-row input { width: 17px; height: 17px; flex-shrink: 0; margin: 0; accent-color: var(--brand); }
+.msel-text { display: grid; min-width: 0; }
+.msel-id { font-size: var(--t-sm); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.msel-name { font-size: var(--t-xs); color: var(--text-dim); }
 
-.msel-pop {
-  position: static;
-  margin-top: 6px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border-strong);
-  border-radius: var(--r-md);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  box-shadow: var(--glass-shine), var(--glass-shadow-float);
-  z-index: 100;
-  max-height: 320px;
-  display: flex;
-  flex-direction: column;
-}
-
-.msel-banner {
-  padding: var(--s-3);
-  font-size: var(--t-xs);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--s-2);
-}
-.msel-banner--err {
-  background: oklch(from var(--danger) l c h / 0.07);
-  color: var(--danger);
-  border-bottom: 1px solid oklch(from var(--danger) l c h / 0.25);
-}
-.msel-retry {
-  background: transparent;
-  border: 1px solid currentColor;
-  color: inherit;
-  font-size: var(--t-xs);
-  padding: 2px 8px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-
-.msel-empty {
-  padding: var(--s-4);
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  text-align: center;
-  list-style: none;
-  margin: 0;
-}
-
-.msel-list {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  overflow-y: auto;
-  flex: 1;
-}
-.msel-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  font-size: var(--t-sm);
-}
-.msel-row label { display: flex; align-items: center; gap: var(--s-2); width: 100%; cursor: pointer; }
-.msel-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--brand); flex: 0 0 auto; }
-.msel-row--active { background: var(--surface-2); }
-.msel-row:hover { background: var(--surface-2); }
-.msel-row--empty { cursor: default; }
-.msel-row--empty:hover { background: transparent; }
-
-.msel-id {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--text);
-  min-width: 80px;
-}
-.msel-name {
-  color: var(--text-muted);
-  flex: 1;
-}
-
-.msel-foot {
-  padding: 6px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 10px;
-  color: var(--text-muted);
-  display: flex;
-  justify-content: space-between;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.msel-foot-meta {
-  color: var(--brand);
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.msel-foot-meta::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--brand);
-  box-shadow: 0 0 6px var(--brand-glow);
-}
-
-.fade-enter-active, .fade-leave-active { transition: opacity 0.14s var(--ease-out); }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
+.msel-empty { margin: 0; padding: var(--s-4); text-align: center; font-size: var(--t-sm); color: var(--text-dim); }
+.msel-banner { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--danger); border-radius: var(--r-lg); color: var(--danger-on-surface); font-size: var(--t-xs); }
+.msel-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--text-dim); }
+.msel-foot-actions { display: flex; gap: 12px; }
+.msel-link { border: 0; padding: 4px 0; background: transparent; color: var(--brand-on-surface); font: inherit; font-size: var(--t-xs); font-weight: 700; cursor: pointer; }
+.msel-link:disabled { opacity: .45; cursor: not-allowed; }
+.msel-chip:focus-visible, .msel-switch:focus-visible, .msel-refresh:focus-visible, .msel-link:focus-visible, .msel-row input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 </style>
