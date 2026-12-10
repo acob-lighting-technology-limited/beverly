@@ -58,7 +58,8 @@ import { decideKycReview, getKycReviewDocumentUrl, KycReviewError, listKycReview
 import { getKycTierPolicy, KycTierPolicyError, updateKycTierPolicy } from '../services/kyc-tier-policy.js';
 import { replaceStaffPassword, StaffPasswordChangeError } from '../services/staff-password-change.js';
 import { provisionStaff, sendStaffPasswordSetup, updateStaff, StaffProvisioningError } from '../services/staff-provisioning.js';
-import { effectivePortalAccess, isMissingPortalAccessColumn, STAFF_PORTALS } from '../services/staff-portal-access.js';
+import { effectivePortalAccess, isMissingPortalAccessColumn, STAFF_PORTALS } from '../services/staff-portal-access.js';
+import { readStaffInviteStatuses } from '../services/staff-invite-directory.js';
 import { adminRelativePath } from '../services/admin-route-path.js';
 import { applyPurchasePageCursor, purchasePageCursor } from './purchase-pagination.js';
 import { pagedAmountTotal } from './paged-amount-total.js';
@@ -1277,9 +1278,10 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.get('/access/staff-status', async (_req, reply) => {
-        const [staffResult, authUsers] = await Promise.all([
+        const [staffResult, authUsers, inviteFor] = await Promise.all([
             readStaffDirectory(),
             adminClient.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+            readStaffInviteStatuses(),
         ]);
         const staffRows = staffResult.data;
         if (staffResult.error || authUsers.error) {
@@ -1298,6 +1300,7 @@ const route: FastifyPluginAsync = async (fastify) => {
                 user_name: row.user_name ?? authUser?.user_metadata?.full_name ?? authUser?.email ?? 'Staff user',
                 last_sign_in_at: authUser?.last_sign_in_at ?? null,
                 confirmed_at: authUser?.confirmed_at ?? null,
+                invite: inviteFor(authUser),
                 suspended: Boolean(authUser?.banned_until && new Date(authUser.banned_until).getTime() > Date.now()),
                 auth_role: authUser?.user_metadata?.role_key ?? authUser?.app_metadata?.role_key ?? authUser?.user_metadata?.role ?? null,
             }];

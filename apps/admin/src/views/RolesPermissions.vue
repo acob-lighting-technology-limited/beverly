@@ -27,6 +27,8 @@ interface StaffRow {
     station_id?: string | null;
     station_ids?: string[];
     suspended?: boolean;
+    /** Account setup progress, from GET /access/staff-status. */
+    invite?: { state: 'invited' | 'link_opened' | 'invite_expired' | 'never_signed_in' | 'active'; sentAt: string | null; expiresAt: string | null } | null;
     /** Beverly portals this account may sign in to (users.portal_access). */
     portal_access?: string[];
 }
@@ -234,7 +236,28 @@ function stationLabel(user: StaffRow) {
 function accountStatus(user: StaffRow) {
     if (staffStatusLoading.value) return 'Syncing';
     if (!staffStatusReady.value) return 'Unavailable';
-    return user.suspended ? 'Suspended' : user.confirmed_at ? 'Confirmed' : 'Pending';
+    if (user.suspended) return 'Suspended';
+    if (user.invite) return INVITE_LABELS[user.invite.state];
+    return user.confirmed_at ? 'Confirmed' : 'Pending';
+}
+const INVITE_LABELS = {
+    invited: 'Invited', link_opened: 'No password yet', invite_expired: 'Invite expired',
+    never_signed_in: 'Never signed in', active: 'Active',
+} as const;
+function statusTone(user: StaffRow): 'on' | 'wait' | 'off' {
+    if (user.suspended || user.invite?.state === 'invite_expired') return 'off';
+    if (user.invite) return user.invite.state === 'active' ? 'on' : 'wait';
+    return user.confirmed_at ? 'on' : 'wait';
+}
+/** True while they still have to set a password from an emailed link. */
+function awaitingSetup(user: StaffRow) {
+    return ['invited', 'link_opened', 'invite_expired'].includes(user.invite?.state ?? '');
+}
+function inviteMessage(user: StaffRow) {
+    const sent = user.invite?.sentAt ? `Invite sent ${relTime(user.invite.sentAt).toLowerCase()}.` : 'Invite sent.';
+    if (user.invite?.state === 'invite_expired') return `${sent} The link has expired before they set a password.`;
+    if (user.invite?.state === 'link_opened') return `${sent} They opened the link but have not set a password.`;
+    return `${sent} Waiting for them to set a password.`;
 }
 
 /* ─── API ─────────────────────────────────────────────────────────────── */
@@ -454,6 +477,24 @@ async function doSessionRevocation(user: StaffRow) {
         await api.post(`/api/v1/admin/access/users/${user.auth_user_id}/revoke-sessions`, {});
         toast('Active sessions revoked.');
     } catch (e: any) { toast(e?.message ?? 'Could not revoke sessions', 'err'); }
+    finally { saving.value = false; }
+}
+function requestResendInvite(user: StaffRow) {
+    if (!canManage.value || !user.auth_user_id || saving.value) return;
+    confirm.value = {
+        title: 'Resend invite',
+        body: `Email ${user.user_name || user.email} a new setup link? Any earlier link stops working.`,
+        label: 'Resend invite', danger: false,
+        fn: () => doResendInvite(user),
+    };
+}
+async function doResendInvite(user: StaffRow) {
+    saving.value = true;
+    try {
+        await api.post(`/api/v1/admin/access/users/${user.auth_user_id}/reset-password`, {});
+        toast(`New invite sent to ${user.email}.`);
+        await load();
+    } catch (e: any) { toast(e?.message ?? 'Could not resend the invite', 'err'); }
     finally { saving.value = false; }
 }
 function viewAuditTrail(user: StaffRow) {
@@ -1029,7 +1070,7 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
         <!-- Settings view: people on the left, the chosen person on the right. -->
         <div v-else-if="staffView === 'cards' && openStaff" class="ac-mac">
           <nav class="ac-mac-list" aria-label="Staff">
-            <p class="ac-mac-list-title">People</p>
+            <p class="ac-mac-list-title">People <span>{{ filteredStaff.length }}</span></p>
             <button
               v-for="u in filteredStaff"
               :key="staffKey(u)"
@@ -1039,23 +1080,40 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
               :data-testid="`staff-person-${staffKey(u)}`"
               @click="openStaffKey = staffKey(u)"
             >
-              <span :class="['ac-mac-avatar', `rc-${rc(u.role_key)}`]" aria-hidden="true">{{ personInitials(u) }}</span>
+              <span class="ac-mac-avatar" aria-hidden="true">{{ personInitials(u) }}</span>
               <span class="ac-mac-person-text">
                 <strong>{{ u.user_name || u.email || '—' }}</strong>
-                <small>{{ roleName(u.role_key) }}{{ staffDrafts[staffKey(u)] && staffDraftChanged(u) ? ' · Unsaved' : '' }}</small>
+                <small>{{ roleName(u.role_key) }} · {{ accountStatus(u) }}{{ staffDrafts[staffKey(u)] && staffDraftChanged(u) ? ' · Unsaved' : '' }}</small>
               </span>
+              <span :class="['ac-mac-dot', `is-${statusTone(u)}`]" aria-hidden="true" />
             </button>
             <button type="button" class="ac-mac-btn ac-mac-list-add" :disabled="!canManage" data-testid="btn-staff-add-person" @click="openInvite">Add Person…</button>
           </nav>
 
           <section :key="staffKey(openStaff)" class="ac-mac-detail" :aria-label="openStaff.user_name || openStaff.email || 'Staff member'">
             <header class="ac-mac-id">
-              <span :class="['ac-mac-avatar', 'ac-mac-avatar--lg', `rc-${rc(openStaff.role_key)}`]" aria-hidden="true">{{ personInitials(openStaff) }}</span>
-              <h2>{{ openStaff.user_name || '—' }}</h2>
-              <p>{{ openStaff.email || 'No email' }}</p>
-              <p>{{ accountStatus(openStaff) }} · {{ relTime(openStaff.last_sign_in_at) }}</p>
+              <span class="ac-mac-avatar ac-mac-avatar--lg" aria-hidden="true">{{ personInitials(openStaff) }}</span>
+              <div class="ac-mac-id-text">
+                <h2>{{ openStaff.user_name || '—' }}</h2>
+                <p>{{ openStaff.email || 'No email' }}</p>
+              </div>
+              <span :class="['ac-mac-badge', `is-${statusTone(openStaff)}`]" data-testid="staff-status">{{ accountStatus(openStaff) }}</span>
             </header>
 
+            <div v-if="awaitingSetup(openStaff)" :class="['ac-mac-invite', `is-${statusTone(openStaff)}`]" role="status">
+              <p>{{ inviteMessage(openStaff) }}</p>
+              <button type="button" class="ac-mac-btn ac-mac-btn--primary" :disabled="!canManage || saving || !openStaff.auth_user_id" data-testid="btn-staff-resend-invite" @click="requestResendInvite(openStaff)">Resend invite</button>
+            </div>
+
+            <dl class="ac-mac-stats">
+              <div><dt>Last active</dt><dd>{{ relTime(openStaff.last_sign_in_at) }}</dd></div>
+              <div><dt>Portals</dt><dd>{{ portalsFor(staffDraft(openStaff).roleKey, staffDraft(openStaff).portalAccess).length }}</dd></div>
+              <div><dt>Stations</dt><dd>{{ staffDraft(openStaff).stationIds.includes('*') ? 'All' : staffDraft(openStaff).stationIds.length }}</dd></div>
+              <div><dt>Permissions</dt><dd>{{ permissionCount(staffDraft(openStaff).roleKey) }}</dd></div>
+            </dl>
+
+            <div class="ac-mac-section">
+              <h3>Role</h3>
             <div class="ac-mac-segments" role="radiogroup" aria-label="Role">
               <button
                 v-for="r in roles"
@@ -1068,7 +1126,9 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
                 @click="editStaff(openStaff, { roleKey: r.role_key })"
               >{{ r.role_name }}</button>
             </div>
+            </div>
 
+            <div class="ac-mac-columns">
             <div class="ac-mac-section">
               <h3>Portals</h3>
               <PortalAccessPicker
@@ -1093,19 +1153,21 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
               </div>
             </div>
 
+            </div>
+
             <div class="ac-mac-section">
               <h3>What this role can do</h3>
               <dl class="ac-mac-group">
                 <div v-for="a in roleAbilities(staffDraft(openStaff).roleKey)" :key="a.group" class="ac-mac-row">
                   <dt>{{ a.group }}</dt>
-                  <dd>{{ a.labels.join(', ') }}</dd>
+                  <dd><span v-for="label in a.labels" :key="label" class="ac-mac-chip">{{ label }}</span></dd>
                 </div>
                 <div v-if="!roleAbilities(staffDraft(openStaff).roleKey).length" class="ac-mac-row"><dt>Nothing yet</dt><dd>This role has no permissions.</dd></div>
               </dl>
               <p class="ac-mac-note">These come from the role. Change them under Permission Matrix.</p>
             </div>
 
-            <div class="ac-mac-actions">
+            <div class="ac-mac-actions ac-mac-actions--bar">
               <button type="button" class="ac-mac-btn ac-mac-btn--danger" :disabled="!canManage || saving || !openStaff.auth_user_id || openStaff.auth_user_id === auth.user?.id" data-testid="btn-staff-delete" @click="requestStaffDeletion(openStaff)">Delete permanently</button>
               <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id || openStaff.auth_user_id === auth.user?.id" data-testid="btn-staff-suspend" @click="requestSuspension(openStaff)">{{ openStaff.suspended ? 'Reactivate user' : 'Suspend user' }}</button>
               <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id" data-testid="btn-staff-reset-password" @click="requestPasswordReset(openStaff)">Reset password</button>
@@ -1127,7 +1189,7 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
                 <tr :class="[`rc-${rc(u.role_key)}`, isStaffExpanded(u) && 'is-expanded']">
                   <td><div class="ac-table-person"><div :class="['ac-staff-avatar', `rc-${rc(u.role_key)}`]">{{ initials(u.role_key) }}</div><span><strong>{{ u.user_name || '—' }}</strong><small>{{ u.email || 'No email' }}</small></span></div></td>
                   <td><span class="ac-staff-role-pill">{{ roleName(u.role_key) }}</span></td>
-                  <td><span :class="['ac-table-status', u.suspended ? 'is-danger' : u.confirmed_at ? 'is-ready' : 'is-pending']">{{ accountStatus(u) }}</span></td>
+                  <td><span :class="['ac-table-status', { on: 'is-ready', wait: 'is-pending', off: 'is-danger' }[statusTone(u)]]">{{ accountStatus(u) }}</span></td>
                   <td class="ac-table-stations">{{ stationLabel(u) }}</td>
                   <td>{{ relTime(u.last_sign_in_at) }}</td>
                   <td><button class="bw-btn ghost ac-table-details-btn" :aria-expanded="isStaffExpanded(u)" @click="toggleStaffExpanded(u)">{{ isStaffExpanded(u) ? 'Close' : 'Details' }}</button></td>
@@ -1158,6 +1220,7 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
                       </div>
                     </div>
                     <div class="ac-staff-actions">
+                      <button v-if="awaitingSetup(u)" class="bw-btn primary" :disabled="!canManage || saving || !u.auth_user_id" :data-testid="`btn-staff-table-resend-${staffKey(u)}`" @click="requestResendInvite(u)">Resend invite</button>
                       <button class="bw-btn primary" :disabled="!canManage || saving || !u.auth_user_id || !staffDraftChanged(u) || !staffDraft(u).stationIds.length" @click="saveStaffChanges(u)">{{ saving ? 'Saving…' : 'Save Changes' }}</button>
                       <button class="bw-btn ghost" :disabled="!canManage || saving || !u.auth_user_id" @click="viewAuditTrail(u)">Audit trail</button>
                       <button class="bw-btn ghost" :disabled="!canManage || saving || !u.auth_user_id" @click="requestSessionRevocation(u)">Revoke sessions</button>
@@ -1182,12 +1245,12 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
    ROLE COLOR TOKENS
    ═══════════════════════════════════════════════════════════════════════ */
 .rc-sa { --rc: 139 92 246; --rc-fg: #a78bfa; }   /* violet  */
-.rc-om { --rc: 59 130 246; --rc-fg: #60a5fa; }    /* blue    */
+.rc-om { --rc: 20 184 166; --rc-fg: #2dd4bf; }    /* teal    */
 .rc-fc { --rc: 16 185 129; --rc-fg: #34d399; }    /* emerald */
 .rc-ac { --rc: 245 158 11; --rc-fg: #fbbf24; }    /* amber   */
 /* Custom-role palette — distinct from the four system-role hues above. */
 .rc-c1 { --rc: 236 72 153; --rc-fg: #f472b6; }    /* pink    */
-.rc-c2 { --rc: 6 182 212;  --rc-fg: #22d3ee; }    /* cyan    */
+.rc-c2 { --rc: 234 179 8;  --rc-fg: #facc15; }    /* gold    */
 .rc-c3 { --rc: 132 204 22; --rc-fg: #a3e635; }    /* lime    */
 .rc-c4 { --rc: 168 85 247; --rc-fg: #c084fc; }    /* purple  */
 
@@ -1896,44 +1959,61 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
 /* ═══════════════════════════════════════════════════════════════════════
    SETTINGS VIEW AND ADD-PERSON SHEET (system-settings layout)
    ═══════════════════════════════════════════════════════════════════════ */
-.ac-mac, .ac-sheet { --mac-accent: #0a66d0; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', var(--font-sans); }
-.ac-mac { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); border: 1px solid var(--border-strong); border-radius: 18px; overflow: hidden; background: var(--surface); box-shadow: 0 24px 60px rgba(0,0,0,.18); }
-.ac-mac-list { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--surface-2); border-right: 1px solid var(--border-strong); max-height: 980px; overflow-y: auto; }
-.ac-mac-list-title { margin: 0 0 6px; padding: 0 8px; font-size: var(--t-xs); font-weight: 600; color: var(--text-dim); }
-.ac-mac-person { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-height: 50px; padding: 7px 8px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.ac-mac, .ac-sheet { --mac-tint: oklch(from var(--brand) l c h / .14); --mac-ink: oklch(8% 0.04 145); font-family: var(--font-sans); }
+.ac-mac { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); border: 1px solid var(--border-strong); border-radius: var(--r-2xl); background: var(--surface); box-shadow: var(--shadow-3); }
+.ac-mac-list { position: sticky; top: 76px; align-self: start; height: 100%; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; background: var(--surface-2); border-right: 1px solid var(--border-strong); border-radius: var(--r-2xl) 0 0 var(--r-2xl); max-height: calc(100vh - 92px); overflow-y: auto; }
+.ac-mac-list-title { display: flex; justify-content: space-between; margin: 0 0 6px; padding: 0 8px; font-size: var(--t-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
+.ac-mac-person { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-height: 54px; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--r-lg); background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
 .ac-mac-person:hover { background: var(--surface-3); }
-.ac-mac-person.is-open { background: var(--mac-accent); color: #fff; }
-.ac-mac-person-text { display: grid; min-width: 0; }
+.ac-mac-person.is-open { background: var(--mac-tint); border-color: var(--brand); }
+.ac-mac-person-text { display: grid; flex: 1; min-width: 0; }
 .ac-mac-person-text strong, .ac-mac-person-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ac-mac-person-text strong { font-size: var(--t-sm); font-weight: 500; }
+.ac-mac-person-text strong { font-size: var(--t-sm); font-weight: 600; }
 .ac-mac-person-text small { font-size: var(--t-xs); color: var(--text-dim); }
-.ac-mac-person.is-open small { color: #fff; }
-.ac-mac-list-add { margin-top: 12px; flex-shrink: 0; }
-.ac-mac-avatar { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: rgb(var(--rc)); color: #0b0f14; font-size: var(--t-xs); font-weight: 700; }
-.ac-mac-avatar--lg { flex-basis: auto; width: 88px; height: 88px; font-size: 30px; box-shadow: 0 10px 24px rgba(0,0,0,.2); }
-.ac-mac-detail { display: flex; flex-direction: column; gap: 22px; min-width: 0; padding: 28px clamp(16px, 4vw, 44px) 32px; }
-.ac-mac-id { display: grid; justify-items: center; gap: 4px; text-align: center; }
-.ac-mac-id h2 { margin: 8px 0 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
-.ac-mac-id p { margin: 0; font-size: var(--t-sm); color: var(--text-dim); overflow-wrap: anywhere; }
-.ac-mac-segments { align-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 3px; border-radius: 11px; background: var(--surface-3); }
-.ac-mac-segments button { min-height: 32px; padding: 0 16px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
-.ac-mac-segments button[aria-checked='true'] { background: var(--mac-accent); color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.ac-mac-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.ac-mac-dot.is-on { background: var(--brand); }
+.ac-mac-dot.is-off { background: var(--danger); }
+.ac-mac-list-add { margin-top: 12px; flex-shrink: 0; border-style: dashed; }
+.ac-mac-avatar { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 50%; background: var(--mac-tint); border: 1px solid oklch(from var(--brand) l c h / .45); color: var(--brand-on-surface); font-size: var(--t-xs); font-weight: 700; }
+.ac-mac-person.is-open .ac-mac-avatar, .ac-mac-avatar--lg { background: linear-gradient(160deg, var(--brand-400), var(--brand-600)); color: var(--mac-ink); }
+.ac-mac-avatar--lg { flex: 0 0 68px; height: 68px; font-size: 22px; box-shadow: 0 8px 24px var(--brand-glow); }
+.ac-mac-detail { display: flex; flex-direction: column; gap: 20px; min-width: 0; padding: 24px clamp(16px, 2.5vw, 32px) 0; }
+.ac-mac-id { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.ac-mac-id-text { flex: 1; min-width: 0; }
+.ac-mac-id h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.ac-mac-id p { margin: 2px 0 0; font-size: var(--t-sm); color: var(--text-dim); overflow-wrap: anywhere; }
+.ac-mac-badge { padding: 5px 12px; border-radius: var(--r-full); border: 1px solid currentColor; font-size: var(--t-xs); font-weight: 700; color: var(--warn); }
+.ac-mac-badge.is-on { color: var(--brand-on-surface); background: var(--mac-tint); }
+.ac-mac-badge.is-off { color: var(--danger-on-surface); }
+.ac-mac-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0; }
+.ac-mac-stats div { padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface-2); }
+.ac-mac-stats dt { font-size: var(--t-xs); color: var(--text-dim); }
+.ac-mac-stats dd { margin: 4px 0 0; font-size: var(--t-lg); font-weight: 700; color: var(--text); }
+.ac-mac-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: start; }
+.ac-mac-segments { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface-2); }
+.ac-mac-segments button { flex: 1 1 auto; min-height: 36px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--text); font: inherit; font-size: var(--t-sm); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
+.ac-mac-segments button:hover:not(:disabled) { background: var(--surface-3); }
+.ac-mac-segments button[aria-checked='true'] { background: var(--brand); color: var(--mac-ink); box-shadow: 0 4px 14px var(--brand-glow); }
 .ac-mac-segments button:disabled { cursor: not-allowed; opacity: .65; }
-.ac-mac-section { display: grid; gap: 8px; }
-.ac-mac-section h3, .ac-mac-section h4 { margin: 0 0 0 14px; font-size: var(--t-sm); font-weight: 600; color: var(--text); }
+.ac-mac-section { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.ac-mac-section h3, .ac-mac-section h4 { margin: 0 0 0 2px; font-size: var(--t-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
 .ac-mac-group { margin: 0; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
 .ac-mac-group--pad { padding: 10px 14px; }
 .ac-mac-row { display: grid; grid-template-columns: minmax(100px, 160px) minmax(0, 1fr); gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--border); font-size: var(--t-sm); }
 .ac-mac-row:last-child { border-bottom: 0; }
 .ac-mac-row dt { color: var(--text); font-weight: 500; }
-.ac-mac-row dd { margin: 0; color: var(--text-dim); text-align: right; }
-.ac-mac-note { margin: 0 14px; font-size: var(--t-xs); color: var(--text-dim); }
+.ac-mac-row dd { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; color: var(--text-dim); }
+.ac-mac-chip { padding: 2px 10px; border-radius: var(--r-full); background: var(--mac-tint); color: var(--text); font-size: var(--t-xs); }
+.ac-mac-note { margin: 0 2px; font-size: var(--t-xs); color: var(--text-dim); }
 .ac-mac-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .ac-mac-btn { min-height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--t-sm); cursor: pointer; }
 .ac-mac-btn:disabled { cursor: not-allowed; opacity: .5; }
 .ac-mac-btn--danger { color: var(--danger); margin-right: auto; }
-.ac-mac-btn--primary { border-color: var(--mac-accent); background: var(--mac-accent); color: #fff; font-weight: 600; }
-.ac-mac-person:focus-visible, .ac-mac-segments button:focus-visible, .ac-mac-btn:focus-visible { outline: 3px solid var(--mac-accent); outline-offset: 2px; }
+.ac-mac-btn:hover:not(:disabled) { border-color: var(--brand); }
+.ac-mac-btn--danger:hover:not(:disabled) { border-color: var(--danger); }
+.ac-mac-btn--primary { border-color: var(--brand); background: linear-gradient(180deg, var(--brand), var(--brand-600)); color: var(--mac-ink); font-weight: 700; }
+.ac-mac-actions--bar { position: sticky; bottom: 0; z-index: 2; margin: auto calc(-1 * clamp(16px, 2.5vw, 32px)) 0; padding: 14px clamp(16px, 2.5vw, 32px); border-top: 1px solid var(--border-strong); border-radius: 0 0 var(--r-2xl) 0; background: linear-gradient(var(--surface-2), var(--surface-2)), var(--bg); }
+.ac-mac-person:focus-visible, .ac-mac-segments button:focus-visible, .ac-mac-btn:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .ac-invite.ac-sheet { width: min(520px, 100%); max-height: 90vh; overflow-y: auto; padding: 24px; border-radius: 18px; background: linear-gradient(var(--surface-2), var(--surface-2)), var(--bg, #0f1a14); }
 .ac-sheet h3 { margin: 0 0 16px; text-align: center; font-size: var(--t-lg); font-weight: 700; }
 .ac-invite.ac-sheet form { display: flex; flex-direction: column; gap: 14px; padding: 0; overflow: visible; max-height: none; }
@@ -1941,12 +2021,18 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
 .ac-mac-field:last-child { border-bottom: 0; }
 .ac-mac-field span { width: 56px; flex-shrink: 0; }
 .ac-mac-field input { flex: 1; min-width: 0; height: 34px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
-.ac-mac-field input:focus-visible { outline: 3px solid var(--mac-accent); }
+.ac-mac-field input:focus-visible { outline: 3px solid var(--brand); }
 .ac-sheet-foot-note { text-align: center; }
+/* Save sits first, clear of the floating assistant button in the bottom-right corner. */
+.ac-mac-actions--bar { justify-content: flex-start; }
+.ac-mac-actions--bar .ac-mac-btn--primary { order: -1; }
+.ac-mac-actions--bar .ac-mac-btn--danger { order: 1; margin-right: 0; }
+.ac-mac-invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border: 1px solid var(--warn); border-radius: var(--r-xl); background: var(--surface-2); }
+.ac-mac-invite.is-off { border-color: var(--danger); }
+.ac-mac-invite p { margin: 0; font-size: var(--t-sm); color: var(--text); }
 @media (max-width: 760px) {
   .ac-mac { grid-template-columns: minmax(0, 1fr); }
-  .ac-mac-list { max-height: 260px; border-right: 0; border-bottom: 1px solid var(--border-strong); }
+  .ac-mac-list { position: static; height: auto; max-height: 260px; border-radius: var(--r-2xl) var(--r-2xl) 0 0; border-right: 0; border-bottom: 1px solid var(--border-strong); }
   .ac-mac-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .ac-mac-row dd { text-align: left; }
 }
 </style>
