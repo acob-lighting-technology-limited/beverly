@@ -27,6 +27,7 @@
       <h2 class="reg-h">{{ formatPueDate(report.from) }} to {{ formatPueDate(report.to) }}</h2>
       <dl class="reg-stats">
         <div><dt>Appliance money collected</dt><dd>{{ nairaFromMinor(report.period.collectedMinor) }}</dd></div>
+        <div data-testid="revenue-vat"><dt>VAT within money collected</dt><dd>{{ nairaFromMinor(report.period.vatMinor ?? 0) }}</dd></div>
         <div><dt>Swap takings, less refunds</dt><dd>{{ nairaFromMinor(report.period.swapMinor) }}</dd></div>
         <div><dt>Payments with no reference or receipt</dt><dd>{{ report.period.unevidencedCount }}</dd></div>
       </dl>
@@ -87,8 +88,8 @@ const load = () => ops.load("revenue", `/revenue?${new URLSearchParams({ ...(fro
 function exportCsv() {
   // A leading =, +, - or @ would run as a formula in a spreadsheet.
   const safe = (value) => `"${String(value ?? "").replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
-  const lines = [["date", "customer", "serial_number", "appliance", "station_id", "method", "reference", "amount_naira"],
-    ...report.value.ledger.map((p) => [p.date, p.customer, p.serial, p.appliance, p.station, p.method, p.reference, (p.amountMinor / 100).toFixed(2)])];
+  const lines = [["date", "customer", "serial_number", "appliance", "station_id", "method", "reference", "amount_naira", "vat_naira"],
+    ...report.value.ledger.map((p) => [p.date, p.customer, p.serial, p.appliance, p.station, p.method, p.reference, (p.amountMinor / 100).toFixed(2), ((p.vatMinor ?? 0) / 100).toFixed(2)])];
   const url = URL.createObjectURL(new Blob([lines.map((l) => l.map(safe).join(",")).join("\r\n")], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;

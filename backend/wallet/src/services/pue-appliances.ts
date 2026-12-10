@@ -8,6 +8,7 @@
  * Used by: routes/pue-appliances.ts. Tables: supabase/migrations/20261118120000_pue_appliances.sql.
  */
 import { z } from 'zod';
+import { assertVatTotal, getPueVatSettings, vatMode, type VatMode } from './pue-vat.js';
 import { adminClient } from '../db/supabase.js';
 import { normalizePhone } from './pue-registry.js';
 import { listStationDirectory } from './token-engine.js';
@@ -29,6 +30,7 @@ const typeBase = z.object({
     name: text(2, 120), category: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).optional(),
     defaultPriceMinor: money.nullable().optional(), active: z.boolean().optional(), notes: optionalText(500),
     warrantyMonths: z.number().int().min(0).max(120).nullable().optional(),
+    vatMode: vatMode.optional(),
 });
 const unitBase = z.object({
     typeId: uuid, serialNumber: text(3, 64), siteId: uuid.nullable().optional(),
@@ -242,6 +244,7 @@ export async function searchCustomers(q: string) {
 const methodEnum = z.enum(['cash', 'transfer', 'pos']);
 
 export const sellSchema = z.object({
+    priceBeforeVatMinor: money.optional(),
     contactPhone: z.string().trim().max(40).transform(normalizePhone).pipe(z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Enter a Nigerian phone number or include the country code.')).nullable().optional(),
     applianceId: uuid, customerId: uuid, meterId: text(1, 64), termsVersion: z.literal('pue-sale-v2'), saleType: z.enum(['full', 'instalment']),
     totalMinor: money.refine((v) => v > 0, 'The price must be more than zero.'), depositMinor: money.default(0), depositMethod: methodEnum.default('cash'),
@@ -283,6 +286,7 @@ export function requireIdempotencyKey(value: unknown): string {
 
 export async function sellAppliance(body: unknown, actorId: string) {
     const input = sellSchema.parse(body);
+    await requireVatTotal(input.applianceId, input.totalMinor, input.priceBeforeVatMinor);
     const { data, error } = await adminClient.rpc('pue_register_appliance_sale', {
         p_appliance_id: input.applianceId, p_customer_id: input.customerId, p_meter_id: input.meterId, p_sale_type: input.saleType,
         p_total_minor: input.totalMinor, p_deposit_minor: input.depositMinor, p_deposit_method: input.depositMethod, p_actor: actorId,
@@ -293,6 +297,16 @@ export async function sellAppliance(body: unknown, actorId: string) {
     });
     if (error) throw mapDbError(error);
     return data;
+}
+
+/** Only an item with VAT added on top needs checking, so nothing else is read while VAT is off. */
+async function requireVatTotal(applianceId: string, totalMinor: number, priceBeforeVatMinor: number | undefined) {
+    const settings = await getPueVatSettings();
+    if (!settings.enabled) return;
+    const { data, error } = await adminClient.from('pue_appliances').select('pue_appliance_types(vat_mode)').eq('id', applianceId).maybeSingle();
+    if (error) throw mapDbError(error);
+    const type = (data as { pue_appliance_types?: { vat_mode?: VatMode } | null } | null)?.pue_appliance_types;
+    assertVatTotal(type?.vat_mode ?? 'none', settings, totalMinor, priceBeforeVatMinor);
 }
 
 const MANUAL_PAYMENT_SETTING = 'appliance_manual_repayments_enabled';

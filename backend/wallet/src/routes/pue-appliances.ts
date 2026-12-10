@@ -31,6 +31,7 @@ import { logAction } from '../services/audit.js';
 import { adminClient } from '../db/supabase.js';
 import { syncPueCrmPhone } from '../services/pue-crm-phone.js';
 import { requirePuePermission } from '../services/pue-access.js';
+import { getPueVatSettings, PueVatError, updatePueVatSettings } from '../services/pue-vat.js';
 import { closeTransfer, dispatchAppliance, inspectAppliance, listInspectionQueue, listStockCounts, listStockLevels, listTechnicians, listTransfers, recordStockCount, setStockMinimum } from '../services/pue-stock.js';
 import { customerRisk, getSummarySettings, managementView, updateSummarySettings } from '../services/pue-management.js';
 import { listDeployments, moveDeployment } from '../services/pue-deployment.js';
@@ -59,11 +60,24 @@ const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
-        if (error instanceof PueApplianceError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
+        if (error instanceof PueApplianceError || error instanceof PueVatError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
         throw error;
     };
     const audit = (req: { actor?: { userId: string; role: string }; ip: string }, action: string, targetType: string, targetId: string, after?: Record<string, unknown>) =>
         logAction({ actorUserId: req.actor!.userId, actorType: 'staff', actorRole: req.actor!.role, ip: req.ip, action, targetType, targetId, ...(after ? { after } : {}) });
+
+    fastify.get('/vat-settings', async (_req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try { return { ok: true, settings: await getPueVatSettings() }; } catch (error) { return fail(reply, error); }
+    });
+    fastify.patch('/vat-settings', async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        try {
+            const settings = await updatePueVatSettings(req.body, req.actor!.userId);
+            await audit(req, 'pue.vat_settings.updated', 'pue_settings', 'vat', { ...settings });
+            return { ok: true, settings };
+        } catch (error) { return fail(reply, error); }
+    });
 
     fastify.get('/appliance-payment-settings', async (_req, reply) => {
         reply.header('Cache-Control', 'no-store');

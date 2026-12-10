@@ -56,6 +56,19 @@
           </dl>
 
           <div v-else-if="panel === 'settings'">
+            <section v-if="auth.can('pue.settings.manage')" class="acct-group acct-repayments" aria-labelledby="acct-vat-title">
+              <h3 id="acct-vat-title">VAT on sales</h3>
+              <div class="acct-setting-row" :aria-busy="vatBusy">
+                <div>
+                  <label for="acct-vat-enabled">Charge VAT</label>
+                  <p class="acct-note">New appliance and bike sales only. Each item chooses whether VAT is included or added on top.</p>
+                </div>
+                <input id="acct-vat-enabled" v-model="vat.enabled" class="acct-switch" type="checkbox" role="switch" :disabled="!vatLoaded || vatBusy" data-testid="settings-vat-enabled" />
+              </div>
+              <label class="reg-field"><span class="reg-label">VAT rate (%)</span><input v-model="vat.rate" type="number" min="0" max="100" step="0.01" class="reg-input" :disabled="!vatLoaded || vatBusy" data-testid="settings-vat-rate" /></label>
+              <button type="button" class="reg-btn reg-btn--primary" :disabled="!vatLoaded || vatBusy" data-testid="settings-vat-save" @click="saveVat">Save VAT</button>
+              <p class="acct-note acct-setting-status" role="status">{{ vatBusy ? 'Please wait…' : vatMessage }}</p>
+            </section>
             <section v-if="auth.can('pue.settings.manage')" class="acct-group acct-repayments" aria-labelledby="acct-repayments-title">
               <h3 id="acct-repayments-title">Appliance repayments</h3>
               <div class="acct-setting-row" :aria-busy="paymentSettingsBusy">
@@ -115,7 +128,7 @@
  * Profile and Shortcuts are read-only panels; Settings holds the mode and colour palette and tells you when
  * your session renews. Nothing here links to another portal.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { usePueAnalyticsStore } from "../stores/pue-analytics-store.js";
@@ -135,6 +148,10 @@ const open = ref(false);
 const panel = ref(null);
 const wrap = ref(null);
 const manualPayments = ref(null);
+const vat = reactive({ enabled: false, rate: "" });
+const vatLoaded = ref(false);
+const vatBusy = ref(false);
+const vatMessage = ref("");
 const paymentSettingsBusy = ref(false);
 const paymentSettingsMessage = ref("");
 
@@ -160,7 +177,30 @@ const sessionNote = computed(() => {
 function show(name) {
   open.value = false;
   panel.value = name;
-  if (name === "settings" && auth.can("pue.settings.manage")) void loadPaymentSettings();
+  if (name === "settings" && auth.can("pue.settings.manage")) { void loadPaymentSettings(); void loadVat(); }
+}
+function showVat(settings) {
+  vat.enabled = settings.enabled;
+  vat.rate = String(settings.rateBasisPoints / 100);
+}
+async function loadVat() {
+  vatBusy.value = true;
+  vatLoaded.value = false;
+  vatMessage.value = "";
+  try { showVat(await pueApi.getVatSettings()); vatLoaded.value = true; }
+  catch (error) { vatMessage.value = error.message; }
+  finally { vatBusy.value = false; }
+}
+async function saveVat() {
+  const rateBasisPoints = Math.round(Number(vat.rate) * 100);
+  if (!Number.isFinite(rateBasisPoints) || rateBasisPoints < 0 || rateBasisPoints > 10000) { vatMessage.value = "Enter a rate from 0 to 100."; return; }
+  vatBusy.value = true;
+  vatMessage.value = "";
+  try {
+    showVat(await pueApi.updateVatSettings({ enabled: vat.enabled, rateBasisPoints }));
+    vatMessage.value = "VAT setting saved.";
+  } catch (error) { vatMessage.value = error.message; }
+  finally { vatBusy.value = false; }
 }
 async function loadPaymentSettings() {
   paymentSettingsBusy.value = true;

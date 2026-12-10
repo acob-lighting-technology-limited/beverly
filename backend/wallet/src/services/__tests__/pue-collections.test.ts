@@ -51,6 +51,6 @@ describe('appliance revenue', () => {
             from: '2026-01-01', to: '2026-12-08', today: '2026-12-08',
         });
         expect(report.position).toEqual({ contractedMinor: 2000, collectedMinor: 400, outstandingMinor: 600, overdueMinor: 300, lostMinor: 1000 });
-        expect(report.period).toEqual({ collectedMinor: 400, swapMinor: 30, unevidencedCount: 1 });
+        expect(report.period).toEqual({ collectedMinor: 400, vatMinor: 0, swapMinor: 30, unevidencedCount: 1 });
     });
 });

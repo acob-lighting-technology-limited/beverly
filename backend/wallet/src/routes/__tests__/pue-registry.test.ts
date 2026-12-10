@@ -8,6 +8,11 @@ const db = vi.hoisted(() => ({
 }));
 const audit = vi.hoisted(() => ({ log: vi.fn(async () => true) }));
 
+// VAT off, so a sale test's mocked database answer is only ever the sale itself.
+vi.mock('../../services/pue-vat.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../services/pue-vat.js')>()),
+    getPueVatSettings: async () => ({ enabled: false, rateBasisPoints: 750 }),
+}));
 vi.mock('../../services/audit.js', () => ({ logAction: audit.log }));
 vi.mock('../../services/rbac.js', async (importOriginal) => {
     const rbac = await importOriginal<typeof import('../../services/rbac.js')>();

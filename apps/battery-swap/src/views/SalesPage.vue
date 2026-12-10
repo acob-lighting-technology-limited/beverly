@@ -78,8 +78,9 @@
             </select>
           </div>
           <div class="reg-field">
-            <label class="reg-label" for="sale-total">Price (₦) <span class="reg-req" aria-hidden="true">*</span></label>
+            <label class="reg-label" for="sale-total">{{ saleQuote.mode === 'exclusive' ? 'Price before VAT (₦)' : 'Price (₦)' }} <span class="reg-req" aria-hidden="true">*</span></label>
             <input id="sale-total" v-model="sell.total" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="sale-total" />
+            <p v-if="saleQuote.mode !== 'none' && saleQuote.totalMinor" class="reg-help" role="status" data-testid="sale-vat">Customer pays {{ nairaFromMinor(saleQuote.totalMinor) }}, including {{ nairaFromMinor(saleQuote.vatMinor) }} VAT at {{ formatVatRate(saleQuote.rate) }}.</p>
           </div>
           <div class="reg-field">
             <label class="reg-label" for="sale-deposit">Deposit (₦)</label>
@@ -117,10 +118,11 @@
 
 <script setup>
 /** Bike sales: who bought which bike, and how. Server data only; see stores/pue-registry-store.js. */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
-import { minorFromNaira, nairaFromMinor } from "../services/pue-api.js";
+import { minorFromNaira, nairaFromMinor, pueApi } from "../services/pue-api.js";
+import { formatVatRate, quoteVat } from "../lib/pue-vat.js";
 import { recordLabel } from "../services/registry-config.js";
 
 const store = usePueRegistryStore();
@@ -158,10 +160,20 @@ function flash(message) {
   toastTimer = setTimeout(() => { toast.value = ""; }, 4000);
 }
 
+const vatSettings = ref(null);
+/** The typed price turned into what the customer pays. */
+const saleQuote = computed(() => quoteVat(minorFromNaira(sell.total), (store.options.bikes ?? []).find((b) => b.id === sell.bikeId)?.vat_mode, vatSettings.value));
+watch(mode, async (value) => {
+  if (value !== "sell") return;
+  vatSettings.value = null;
+  try { vatSettings.value = await pueApi.getVatSettings(); }
+  catch (failure) { problems.value = [failure.message]; }
+});
+
 async function submit() {
   problems.value = [];
   if (mode.value === "sell") {
-    const total = minorFromNaira(sell.total);
+    const total = saleQuote.value.totalMinor;
     const deposit = sell.deposit === "" ? 0 : minorFromNaira(sell.deposit);
     if (!sell.riderId) problems.value.push("Choose a rider.");
     if (!sell.bikeId) problems.value.push("Choose a bike.");
@@ -171,7 +183,7 @@ async function submit() {
     if (problems.value.length) return;
     saving.value = true;
     try {
-      await store.sell({ riderId: sell.riderId, bikeId: sell.bikeId, saleType: sell.saleType, totalMinor: total, depositMinor: deposit });
+      await store.sell({ riderId: sell.riderId, bikeId: sell.bikeId, saleType: sell.saleType, totalMinor: total, depositMinor: deposit, ...(saleQuote.value.mode === "exclusive" ? { priceBeforeVatMinor: minorFromNaira(sell.total) } : {}) });
       mode.value = null;
       flash("Sale recorded.");
       await Promise.all([reload(), store.loadOptions("bikes")]);

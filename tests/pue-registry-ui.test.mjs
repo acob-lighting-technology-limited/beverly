@@ -96,7 +96,7 @@ test("config: numbers must be whole and never negative", () => {
 
 test("config: prefills an edit from the stored row", () => {
   const form = initialForm(RESOURCES.bikes, { serial_number: "BK-1", model: null, status: "sold", site_id: "s1" });
-  assert.deepEqual(form, { serialNumber: "BK-1", model: "", status: "sold", siteId: "s1" });
+  assert.deepEqual(form, { serialNumber: "BK-1", model: "", status: "sold", siteId: "s1", vatMode: "none" });
 });
 
 test("config: record labels show names, not ids", () => {

@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
 import { logAction } from '../services/audit.js';
 import { pueGrantsForRole, requirePuePermission } from '../services/pue-access.js';
+import { PueVatError } from '../services/pue-vat.js';
 import {
     assignBike, createRegistry, endAssignment, importRiders, isRegistryResource, listAssignments, listRegistry,
     PueRegistryError, updateRegistry,
@@ -33,7 +34,7 @@ const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', requirePuePermission());
 
     const fail = (reply: FastifyReply, error: unknown) => {
-        if (error instanceof PueRegistryError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
+        if (error instanceof PueRegistryError || error instanceof PueVatError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
         throw error;
     };
 
