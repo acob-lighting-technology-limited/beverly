@@ -229,7 +229,11 @@
           <p class="reg-help" role="status">{{ importRows.length ? importRows.length + ' rows ready to import.' : 'CSV files up to 2 MB.' }}</p>
         </div>
         <ul v-if="importProblems.length" class="reg-problems" role="alert"><li v-for="problem in importProblems" :key="problem">{{ problem }}</li></ul>
-        <div class="reg-dialog-actions"><button type="button" class="reg-btn" data-testid="registry-import-cancel" :disabled="importSaving" @click="closeImport">Cancel</button><button type="submit" class="reg-btn reg-btn--primary" :disabled="importSaving || !importRows.length" data-testid="registry-import-save">{{ importSaving ? 'Importing…' : 'Import records' }}</button></div>
+        <div v-if="importResult" class="import-step" role="status" data-testid="registry-import-result">
+          <strong>{{ importResult.imported }} imported, {{ importResult.skipped.length }} skipped as duplicates</strong>
+          <ul class="import-skipped"><li v-for="item in importResult.skipped" :key="item.row">Row {{ item.row }} ({{ item.value }}): {{ item.reason }}.</li></ul>
+        </div>
+        <div class="reg-dialog-actions"><button type="button" class="reg-btn" data-testid="registry-import-cancel" :disabled="importSaving" @click="closeImport">{{ importResult ? 'Done' : 'Cancel' }}</button><button type="submit" class="reg-btn reg-btn--primary" :disabled="importSaving || !importRows.length" data-testid="registry-import-save">{{ importSaving ? 'Importing…' : 'Import records' }}</button></div>
       </form>
     </div>
   </section>
@@ -300,8 +304,10 @@ function closeImport() { if (!importSaving.value) importOpen.value = false; }
 function openImport() {
   importRows.value = [];
   importProblems.value = [];
+  importResult.value = null;
   importOpen.value = true;
 }
+const importResult = ref(null);
 const importRows = ref([]);
 const importProblems = ref([]);
 const importSaving = ref(false);
@@ -350,6 +356,7 @@ function onSearch() {
 
 async function chooseImport(event) {
   importProblems.value = [];
+  importResult.value = null;
   try { importRows.value = await parsePueImport(event.target.files?.[0], resource.value, { types: store.options["appliance-types"] ?? [] }); }
   catch (failure) { importRows.value = []; importProblems.value = [failure.message]; }
 }
@@ -359,7 +366,14 @@ function downloadTemplate() {
 }
 async function submitImport() {
   importSaving.value = true; importProblems.value = [];
-  try { const result = await store.importRows(resource.value, importRows.value); importOpen.value = false; importRows.value = []; flash(`${result.imported} records imported.`); await reload(); }
+  try {
+    const result = await store.importRows(resource.value, importRows.value);
+    importRows.value = [];
+    // Stay open when rows were skipped, so the reasons can be read.
+    if (result.skipped?.length) importResult.value = result;
+    else { importOpen.value = false; flash(`${result.imported} records imported.`); }
+    await reload();
+  }
   catch (failure) { importProblems.value = [failure.message]; }
   finally { importSaving.value = false; }
 }
@@ -443,6 +457,7 @@ onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(toastTimer); });
 <style scoped>
 .import-step { padding-block: 12px; border-bottom: 1px solid var(--acob-line); }
 .import-step .reg-help { margin-block: 6px; }
+.import-skipped { max-height: 180px; overflow-y: auto; margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .import-file { width: 100%; color: inherit; min-height: 44px; }
 .import-file::file-selector-button { font: inherit; color: inherit; background: var(--acob-menu-bg); border: 1px solid var(--acob-line); border-radius: var(--acob-radius-md); min-height: 44px; margin-inline-end: 8px; padding-inline: 12px; cursor: pointer; }
 .unit-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }

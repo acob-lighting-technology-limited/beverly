@@ -7,6 +7,7 @@
  *
  * Used by: routes/pue-appliances.ts. Tables: supabase/migrations/20261118120000_pue_appliances.sql.
  */
+import { readExistingValues, splitDuplicates } from './pue-import-dedupe.js';
 import { z } from 'zod';
 import { assertVatTotal, getPueVatSettings, vatMode, type VatMode } from './pue-vat.js';
 import { adminClient } from '../db/supabase.js';
@@ -190,14 +191,20 @@ const unitImportRow = unitBase.pick({ typeId: true, serialNumber: true, siteId: 
 }).strict();
 export const unitImportSchema = z.object({ rows: z.array(unitImportRow).min(1).max(500) }).strict();
 
-/** Validated bulk insert. A duplicate or invalid row rejects the batch; no partial success is reported. */
+/** Validated bulk insert. Duplicates are skipped and listed; an invalid row still rejects the batch. */
 export async function importApplianceUnits(body: unknown, actorId: string) {
     const { rows } = unitImportSchema.parse(body);
     await requireKnownStations(rows);
-    const payload = rows.map((row) => ({ ...toRow(row), created_by: actorId }));
+    const serials = await readExistingValues(
+        (from, to) => adminClient.from('pue_appliances').select('serial_number').order('id').range(from, to),
+        'serial_number', mapDbError,
+    );
+    const { fresh, skipped } = splitDuplicates(rows, [{ label: 'Serial number', value: (row) => row.serialNumber, existing: serials }]);
+    if (!fresh.length) return { imported: 0, items: [], skipped };
+    const payload = fresh.map((row) => ({ ...toRow(row), created_by: actorId }));
     const { data, error } = await adminClient.from('pue_appliances').insert(payload).select('id, serial_number');
     if (error) throw mapDbError(error);
-    return { imported: data?.length ?? 0, items: data ?? [] };
+    return { imported: data?.length ?? 0, items: data ?? [], skipped };
 }
 
 /** Stock moves and inspections have their own recorded steps; a plain edit cannot skip them. */
