@@ -7,6 +7,7 @@
  *
  * Used by: routes/pue-registry.ts. Tables: supabase/migrations/20261117120000_pue_registry.sql.
  */
+import { readExistingValues, splitDuplicates } from './pue-import-dedupe.js';
 import { z } from 'zod';
 import { assertVatTotal, getPueVatSettings, vatMode, type VatMode } from './pue-vat.js';
 import { adminClient } from '../db/supabase.js';
@@ -130,10 +131,20 @@ export const riderImportSchema = z.object({ rows: z.array(riderImportRow).min(1)
 
 export async function importRiders(body: unknown, actorId: string) {
     const { rows } = riderImportSchema.parse(body);
-    const payload = rows.map((row) => ({ ...toRow(row), created_by: actorId }));
+    const existing = (column: 'phone' | 'beverly_customer_id') => readExistingValues(
+        (from, to) => adminClient.from('pue_riders').select(column).order('id').range(from, to),
+        column, mapDbError,
+    );
+    const [phones, customers] = await Promise.all([existing('phone'), existing('beverly_customer_id')]);
+    const { fresh, skipped } = splitDuplicates(rows, [
+        { label: 'Phone number', value: (row) => row.phone, existing: phones },
+        { label: 'Beverly customer ID', value: (row) => row.beverlyCustomerId, existing: customers },
+    ]);
+    if (!fresh.length) return { imported: 0, items: [], skipped };
+    const payload = fresh.map((row) => ({ ...toRow(row), created_by: actorId }));
     const { data, error } = await adminClient.from('pue_riders').insert(payload).select('id, full_name, phone');
     if (error) throw mapDbError(error);
-    return { imported: data?.length ?? 0, items: data ?? [] };
+    return { imported: data?.length ?? 0, items: data ?? [], skipped };
 }
 
 export async function updateRegistry(resource: RegistryResource, id: string, body: unknown) {
