@@ -59,7 +59,13 @@
     "use-assistant-voice.ts",
     "index.js",
     "index.d.ts",
-    "pwaInstall.js"
+    "pwaInstall.js",
+    "season.js",
+    "season.d.ts",
+    "season.css",
+    "season-window.js",
+    "season-window.d.ts",
+    "season"
   ],
   "exports": {
     ".": {
@@ -175,6 +181,16 @@
       "types": "./ai-message.d.ts",
       "import": "./ai-message.js",
       "default": "./ai-message.js"
+    },
+    "./season": {
+      "types": "./season.d.ts",
+      "import": "./season.js",
+      "default": "./season.js"
+    },
+    "./season-window": {
+      "types": "./season-window.d.ts",
+      "import": "./season-window.js",
+      "default": "./season-window.js"
     }
   }
 }

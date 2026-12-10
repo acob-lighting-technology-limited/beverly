@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import type { Directive } from 'vue';
 import App from './App.vue';
+import { initSeason } from '@beverly/tokens/season';
 import { initLocale, initTheme } from '@beverly/tokens';
 
 import '@beverly/tokens/tokens.css';
@@ -40,3 +41,4 @@ const reveal: Directive<HTMLElement, number | undefined> = {
 const app = createApp(App);
 app.directive('reveal', reveal);
 app.mount('#app');
+initSeason({ override: import.meta.env.VITE_SEASONAL_THEME });

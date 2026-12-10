@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
+import { initSeason } from '@beverly/tokens/season';
 import { router } from './router';
 import { initLocale, initTheme } from '@beverly/tokens';
 
@@ -16,3 +17,4 @@ const app = createApp(App);
 app.use(createPinia());
 app.use(router);
 app.mount('#app');
+initSeason({ override: import.meta.env.VITE_SEASONAL_THEME });
