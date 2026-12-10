@@ -114,12 +114,13 @@ function startServer() {
     await adminPage.getByTestId("invite-portal-access-pue").check();
     await adminPage.getByRole("button", { name: "Send Invite" }).click();
     assert.deepEqual(createdStaffPayload, { email: "bola@acoblighting.com", fullName: "Bola Yusuf", roleKey: "account", stationIds: [], allStations: true, portalAccess: ["call", "pue"] });
-    await adminPage.locator(".ac-staff-summary").filter({ hasText: "Ada Okonkwo" }).click();
-    await adminPage.locator(".ac-staff-card select").selectOption("finance-checker");
-    await adminPage.locator(".ac-staff-card .msel-row").filter({ hasText: "GARKI" }).getByRole("checkbox").check();
-    await adminPage.locator(".ac-staff-card").getByRole("button", { name: "Save Changes" }).click();
+    await adminPage.locator(".ac-mac-person").filter({ hasText: "Ada Okonkwo" }).click();
+    await adminPage.locator(".ac-mac-detail").getByRole("radio", { name: "Finance Checker" }).click();
+    await adminPage.locator(".ac-mac-detail .msel-row").filter({ hasText: "GARKI" }).getByRole("checkbox").check();
+    await adminPage.locator(".ac-mac-detail").getByRole("button", { name: "Save Changes" }).click();
     assert.deepEqual(savedEdits[0], { roleKey: "finance-checker", stationIds: ["TUNGA", "GARKI"], allStations: false, portalAccess: ["staff_wallet"] });
     await adminPage.getByRole("group", { name: "Staff view" }).getByRole("button", { name: "Table" }).click();
+    await adminPage.locator(".ac-staff-table").getByRole("button", { name: "Details" }).click();
     await adminPage.locator(".ac-table-detail-row .msel-all").getByRole("checkbox").check();
     await adminPage.locator(".ac-table-detail-row").getByRole("button", { name: "Save Changes" }).click();
     assert.deepEqual(savedEdits[1], { roleKey: "finance-checker", stationIds: [], allStations: true, portalAccess: ["staff_wallet"] });
