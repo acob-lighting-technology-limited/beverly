@@ -112,6 +112,6 @@ function toggle(key: string) {
 .pap--switches .pap-label { font-weight: 500; }
 .pap--switches input { appearance: none; position: relative; flex-shrink: 0; width: 44px; height: 26px; margin: 0; border-radius: 99px; background: var(--surface-4); cursor: inherit; transition: background var(--dur-fast) var(--ease-out); }
 .pap--switches input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); transition: transform var(--dur-fast) var(--ease-out); }
-.pap--switches input:checked { background: #34c759; }
+.pap--switches input:checked { background: var(--brand); }
 .pap--switches input:checked::after { transform: translateX(18px); }
 </style>

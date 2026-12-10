@@ -123,6 +123,8 @@ const schema = z.object({
     EMAIL_ASSET_BASE_URL: z.string().optional(),
     VENDOR_PORTAL_URL: z.string().url().default('https://beverly.acoblighting.com/wallet-vendor/'),
     STAFF_PORTAL_URL: z.string().url().default('https://beverly.acoblighting.com/wallet-admin/'),
+    /* Must match the email link expiry set in Supabase Auth. */
+    STAFF_INVITE_LINK_TTL_MINUTES: z.coerce.number().int().positive().default(60),
     CUSTOMER_FUNDING_CALLBACK_URL: z.string().url().optional(),
     VENDOR_FUNDING_CALLBACK_URL: z.string().url().optional(),
     CUSTOMER_METER_ORDER_CALLBACK_URL: z.string().url().optional(),
