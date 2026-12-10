@@ -49,7 +49,7 @@ const roles       = ref<RoleRow[]>([]);
 const permissions = ref<PermissionRow[]>([]);
 const staff       = ref<StaffRow[]>([]);
 const portals     = ref<StaffPortalOption[]>([]);
-const activeTab   = ref<'matrix' | 'staff'>('matrix');
+const activeTab   = ref<'matrix' | 'staff'>('staff');
 /* Matrix split by Beverly product. Wallet permissions are shared, so one can appear under several products. */
 const PRODUCT_TABS = [
     { key: 'all', label: 'All products' },
@@ -67,6 +67,8 @@ const staffView    = ref<'cards' | 'table'>('cards');
 const staffStatusLoading = ref(false);
 const staffStatusReady = ref(false);
 const expandedStaff = ref<string[]>([]);
+/** The person open in the settings view. */
+const openStaffKey = ref('');
 let loadVersion = 0;
 
 /* invite */
@@ -109,6 +111,8 @@ const filteredStaff = computed(() => {
     const q = staffSearch.value.trim().toLowerCase();
     return q ? s.filter(u => [u.user_name, u.email, u.role_key].some(v => String(v ?? '').toLowerCase().includes(q))) : s;
 });
+/* Falls back to the first match, so the detail pane never shows someone the filter has hidden. */
+const openStaff = computed(() => filteredStaff.value.find(u => staffKey(u) === openStaffKey.value) ?? filteredStaff.value[0]);
 const riskCounts = computed(() => {
     const out = { critical: 0, high: 0, medium: 0, low: 0 };
     for (const i of visibleCatalog.value) if (rolePermSet.value.has(i.key)) (out as any)[i.risk]++;
@@ -205,6 +209,20 @@ function toggleStaffExpanded(u: StaffRow) {
     expandedStaff.value = isStaffExpanded(u)
         ? expandedStaff.value.filter((k) => k !== key)
         : [...expandedStaff.value, key];
+}
+function personInitials(u: StaffRow) {
+    return String(u.user_name || u.email || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+}
+/** What a role allows, grouped, from the live grants. */
+function roleAbilities(roleKey: string) {
+    const granted = new Set(permissions.value.filter(p => p.role_key === roleKey).map(p => p.route_hash));
+    const groups = new Map<string, string[]>();
+    for (const item of catalog.value) {
+        if (!granted.has(item.key)) continue;
+        if (!groups.has(item.group)) groups.set(item.group, []);
+        groups.get(item.group)!.push(item.label);
+    }
+    return [...groups.entries()].map(([group, labels]) => ({ group, labels }));
 }
 function roleName(roleKey: string) { return roleNameByKey.value.get(roleKey) ?? roleKey; }
 function permissionCount(roleKey: string) { return permissionCountByRole.value.get(roleKey) ?? 0; }
@@ -464,6 +482,10 @@ function staffDraftChanged(u: StaffRow) {
         || JSON.stringify([...current.portalAccess].sort()) !== JSON.stringify([...(u.portal_access ?? [])].sort());
 }
 
+function editStaff(u: StaffRow, patch: Partial<{ roleKey: string; stationIds: string[]; portalAccess: string[] }>) {
+    staffDrafts.value[staffKey(u)] = { ...staffDraft(u), ...patch };
+}
+
 async function saveStaffChanges(u: StaffRow) {
     if (!canManage.value || !u.auth_user_id || !staffDraftChanged(u) || saving.value) return;
     const next = staffDraft(u);
@@ -656,100 +678,66 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
     <teleport to="body">
       <transition name="ac-overlay">
         <div v-if="inviteOpen" class="ac-overlay" @click.self="closeInvite">
-          <div class="ac-invite">
-            <div class="ac-invite-head">
-              <div>
-                <p class="ac-overline">New staff member</p>
-                <h3>Create wallet admin user</h3>
-              </div>
-              <button class="bw-icon-btn" aria-label="Close staff setup" @click="closeInvite">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </div>
+          <div class="ac-invite ac-sheet" role="dialog" aria-modal="true" aria-labelledby="ac-sheet-title">
+            <h3 id="ac-sheet-title">Add a Person</h3>
 
             <form @submit.prevent="createStaff">
-              <div class="ac-fields">
-                <div class="ac-field">
-                  <label class="bw-label">Full name</label>
-                  <input v-model="draft.fullName" class="bw-input" placeholder="Ada Okonkwo" required />
+              <div class="ac-mac-group">
+                <label class="ac-mac-field">
+                  <span>Name</span>
+                  <input v-model="draft.fullName" placeholder="Ada Okonkwo" required data-testid="invite-name" />
+                </label>
+                <label class="ac-mac-field">
+                  <span>Email</span>
+                  <input v-model="draft.email" type="email" inputmode="email" pattern=".+@(acoblighting\.com|org\.acoblighting\.com)$" placeholder="ada@acoblighting.com" required data-testid="invite-email" />
+                </label>
+              </div>
+              <p class="ac-mac-note">Only @acoblighting.com or @org.acoblighting.com work email addresses are accepted.</p>
+
+              <div class="ac-mac-section">
+                <h4>Role</h4>
+                <div class="ac-mac-segments" role="radiogroup" aria-label="Role">
+                  <button
+                    v-for="r in roles"
+                    :key="r.role_key"
+                    type="button"
+                    role="radio"
+                    :aria-checked="draft.roleKey === r.role_key"
+                    :data-testid="`invite-role-${r.role_key}`"
+                    @click="draft.roleKey = r.role_key"
+                  >{{ r.role_name }}</button>
                 </div>
-                <div class="ac-field">
-                  <label class="bw-label">Work email</label>
-                  <input v-model="draft.email" class="bw-input" type="email" inputmode="email" pattern=".+@(acoblighting\.com|org\.acoblighting\.com)$" placeholder="ada@acoblighting.com" required />
-                  <p class="ac-field-help">Only @acoblighting.com or @org.acoblighting.com work email addresses are accepted.</p>
-                </div>
+                <p class="ac-mac-note">{{ roleAbilities(draft.roleKey).length ? `Can work with: ${roleAbilities(draft.roleKey).map(a => a.group).join(', ')}.` : 'No permissions assigned to this role yet.' }}</p>
               </div>
 
-              <div class="ac-invite-grid">
-                <!-- Role picker -->
-                <div class="ac-field ac-field--full">
-                  <label class="bw-label">Assign role</label>
-                  <div class="ac-role-grid">
-                    <button
-                      v-for="r in roles"
-                      :key="r.role_key"
-                      type="button"
-                      :class="['ac-role-pick', `rc-${rc(r.role_key)}`, draft.roleKey === r.role_key && 'is-picked']"
-                      @click="draft.roleKey = r.role_key"
-                    >
-                      <span class="ac-role-pick-badge">{{ initials(r.role_key) }}</span>
-                      <span class="ac-role-pick-name">{{ r.role_name }}</span>
-                      <span class="ac-role-pick-count">{{ permCount(r.role_key) }} perms</span>
-                    </button>
-                  </div>
-                </div>
+              <div class="ac-mac-section">
+                <h4>Portals they can sign in to</h4>
+                <PortalAccessPicker
+                  v-model="draft.portalAccess"
+                  variant="switches"
+                  :portals="portals"
+                  :locked-all="draft.roleKey === 'super-admin'"
+                  test-id="invite-portal-access"
+                />
+              </div>
 
-                <div class="ac-field ac-field--full">
-                  <label class="bw-label">Assigned stations</label>
+              <div class="ac-mac-section">
+                <h4>Stations</h4>
+                <div class="ac-mac-group ac-mac-group--pad">
                   <StationMultiSelect
                     :model-value="draft.allStations ? ['*'] : draft.stationIds"
                     placeholder="Search stations"
                     @update:model-value="draft.allStations = $event.includes('*'); draft.stationIds = $event.includes('*') ? [] : $event"
                   />
-                  <p class="ac-field-help">{{ draft.allStations ? 'Estate-wide station scope stays current automatically.' : 'This staff member only sees selected stations.' }}</p>
                 </div>
-
-                <div class="ac-field ac-field--full">
-                  <label class="bw-label">Portal access</label>
-                  <PortalAccessPicker
-                    v-model="draft.portalAccess"
-                    :portals="portals"
-                    :locked-all="draft.roleKey === 'super-admin'"
-                    test-id="invite-portal-access"
-                  />
-                  <p class="ac-field-help">{{ draft.roleKey === 'super-admin' ? 'Super Admins can always sign in to every portal.' : 'They can only sign in to the portals you tick. Their role still decides what they can do inside each one.' }}</p>
-                </div>
+                <p class="ac-mac-note">{{ draft.allStations ? 'All current and future stations.' : 'This staff member only sees selected stations.' }}</p>
               </div>
 
-              <div class="ac-invite-grid">
-                <div class="ac-stack-col">
-                  <!-- Permission preview for picked role -->
-                  <div class="ac-perm-preview">
-                    <p class="bw-label" style="margin-bottom:8px">What they can do</p>
-                    <div class="ac-perm-chips">
-                      <span
-                        v-for="item in catalog.filter(i => permissions.some(p => p.role_key === draft.roleKey && p.route_hash === i.key))"
-                        :key="item.key"
-                        :class="['ac-chip', `risk-${item.risk}`]"
-                      >{{ item.label }}</span>
-                      <span v-if="!catalog.filter(i => permissions.some(p => p.role_key === draft.roleKey && p.route_hash === i.key)).length" class="ac-empty-chips">No permissions assigned to this role yet.</span>
-                    </div>
-                  </div>
+              <p class="ac-mac-note ac-sheet-foot-note">One secure invitation lets the staff member create their password and activate their account.</p>
 
-                </div>
-                <dl class="ac-invite-review">
-                  <div><dt>Staff</dt><dd>{{ draft.fullName }}</dd></div>
-                  <div><dt>Email</dt><dd>{{ draft.email }}</dd></div>
-                  <div><dt>Role</dt><dd>{{ roles.find(r => r.role_key === draft.roleKey)?.role_name }}</dd></div>
-                  <div><dt>Stations</dt><dd>{{ draft.allStations ? 'All current and future stations' : draft.stationIds.map(stationDisplayLabel).join(', ') }}</dd></div>
-                  <div><dt>Portals</dt><dd>{{ portalNames(portalsFor(draft.roleKey, draft.portalAccess)) }}</dd></div>
-                  <div class="ac-invite-email"><dt>Email invitation</dt><dd>One secure invitation lets the staff member create their password and activate their account.</dd></div>
-                </dl>
-              </div>
-
-              <div class="ac-invite-actions">
-                <button type="button" class="bw-btn ghost" @click="closeInvite">Cancel</button>
-                <button class="bw-btn primary" :disabled="saving || !draft.email || !draft.fullName || !/.+@(acoblighting\.com|org\.acoblighting\.com)$/i.test(draft.email) || (!draft.allStations && !draft.stationIds.length) || !portalsFor(draft.roleKey, draft.portalAccess).length" data-testid="btn-staff-invite-send">
+              <div class="ac-mac-actions">
+                <button type="button" class="ac-mac-btn" data-testid="btn-staff-invite-cancel" @click="closeInvite">Cancel</button>
+                <button class="ac-mac-btn ac-mac-btn--primary" :disabled="saving || !draft.email || !draft.fullName || !/.+@(acoblighting\.com|org\.acoblighting\.com)$/i.test(draft.email) || (!draft.allStations && !draft.stationIds.length) || !portalsFor(draft.roleKey, draft.portalAccess).length" data-testid="btn-staff-invite-send">
                   {{ saving ? 'Sending…' : 'Send Invite' }}
                 </button>
               </div>
@@ -1012,7 +1000,7 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
           </div>
 
           <div class="ac-view-switch" role="group" aria-label="Staff view">
-            <button :class="{ 'is-active': staffView === 'cards' }" :aria-pressed="staffView === 'cards'" @click="staffView = 'cards'">Cards</button>
+            <button :class="{ 'is-active': staffView === 'cards' }" :aria-pressed="staffView === 'cards'" data-testid="staff-view-settings" @click="staffView = 'cards'">Settings</button>
             <button :class="{ 'is-active': staffView === 'table' }" :aria-pressed="staffView === 'table'" @click="staffView = 'table'">Table</button>
           </div>
 
@@ -1038,109 +1026,94 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
           <button v-if="canManage && !staffSearch && !staffRole" class="bw-btn primary" @click="openInvite">Add first staff user</button>
         </div>
 
-        <!-- Grid -->
-        <div v-else-if="staffView === 'cards'" class="ac-staff-grid">
-          <article v-for="u in filteredStaff" :key="staffKey(u)" :class="['ac-staff-card', `rc-${rc(u.role_key)}`, isStaffExpanded(u) && 'is-expanded']">
-            <!-- Card accent line -->
-            <div class="ac-card-accent" />
-
-            <button class="ac-staff-summary" @click="toggleStaffExpanded(u)">
-            <div class="ac-staff-top">
-              <div :class="['ac-staff-avatar', `rc-${rc(u.role_key)}`]">{{ initials(u.role_key) }}</div>
-              <div class="ac-staff-identity">
-                <strong>{{ u.user_name || '—' }}</strong>
-                <span>{{ u.email || 'No email' }}</span>
-              </div>
-              <span :class="['ac-status-pip', u.confirmed_at ? 'pip-ok' : 'pip-wait']" :title="u.confirmed_at ? 'Confirmed' : 'Invitation pending'" />
-                <div class="ac-staff-role-pill">{{ roleName(u.role_key) }}</div>
-                <svg :class="['ac-expand-caret', isStaffExpanded(u) && 'is-open']" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M5 7l5 6 5-6" />
-                </svg>
-            </div>
-            </button>
-
-            <div v-if="isStaffExpanded(u)" class="ac-staff-details">
-            <dl class="ac-staff-meta">
-              <div>
-                <dt>Last active</dt>
-                <dd>{{ relTime(u.last_sign_in_at) }}</dd>
-              </div>
-              <div>
-                <dt>Account</dt>
-                <dd>{{ accountStatus(u) }}</dd>
-              </div>
-              <div>
-                <dt>Permissions</dt>
-                <dd>{{ permissionCount(u.role_key) }} grants</dd>
-              </div>
-              <div>
-                <dt>Stations</dt>
-                <dd>{{ stationLabel(u) }}</dd>
-              </div>
-            </dl>
-
-            <!-- Mini permission badges -->
-            <div class="ac-staff-grants">
-              <span
-                v-for="g in permissionGroups(u.role_key).slice(0, 4)"
-                :key="g"
-                class="ac-grant-chip"
-              >{{ g }}</span>
-              <span v-if="permissionGroups(u.role_key).length > 4" class="ac-grant-more">
-                +{{ permissionGroups(u.role_key).length - 4 }}
+        <!-- Settings view: people on the left, the chosen person on the right. -->
+        <div v-else-if="staffView === 'cards' && openStaff" class="ac-mac">
+          <nav class="ac-mac-list" aria-label="Staff">
+            <p class="ac-mac-list-title">People</p>
+            <button
+              v-for="u in filteredStaff"
+              :key="staffKey(u)"
+              type="button"
+              :class="['ac-mac-person', staffKey(u) === staffKey(openStaff) && 'is-open']"
+              :aria-current="staffKey(u) === staffKey(openStaff) ? 'true' : undefined"
+              :data-testid="`staff-person-${staffKey(u)}`"
+              @click="openStaffKey = staffKey(u)"
+            >
+              <span :class="['ac-mac-avatar', `rc-${rc(u.role_key)}`]" aria-hidden="true">{{ personInitials(u) }}</span>
+              <span class="ac-mac-person-text">
+                <strong>{{ u.user_name || u.email || '—' }}</strong>
+                <small>{{ roleName(u.role_key) }}{{ staffDrafts[staffKey(u)] && staffDraftChanged(u) ? ' · Unsaved' : '' }}</small>
               </span>
-            </div>
+            </button>
+            <button type="button" class="ac-mac-btn ac-mac-list-add" :disabled="!canManage" data-testid="btn-staff-add-person" @click="openInvite">Add Person…</button>
+          </nav>
+
+          <section :key="staffKey(openStaff)" class="ac-mac-detail" :aria-label="openStaff.user_name || openStaff.email || 'Staff member'">
+            <header class="ac-mac-id">
+              <span :class="['ac-mac-avatar', 'ac-mac-avatar--lg', `rc-${rc(openStaff.role_key)}`]" aria-hidden="true">{{ personInitials(openStaff) }}</span>
+              <h2>{{ openStaff.user_name || '—' }}</h2>
+              <p>{{ openStaff.email || 'No email' }}</p>
+              <p>{{ accountStatus(openStaff) }} · {{ relTime(openStaff.last_sign_in_at) }}</p>
+            </header>
+
+            <div class="ac-mac-segments" role="radiogroup" aria-label="Role">
+              <button
+                v-for="r in roles"
+                :key="r.role_key"
+                type="button"
+                role="radio"
+                :aria-checked="staffDraft(openStaff).roleKey === r.role_key"
+                :disabled="saving || !canManage || !openStaff.auth_user_id"
+                :data-testid="`staff-role-${r.role_key}`"
+                @click="editStaff(openStaff, { roleKey: r.role_key })"
+              >{{ r.role_name }}</button>
             </div>
 
-            <!-- Role selector -->
-            <div v-if="isStaffExpanded(u)" class="ac-staff-role">
-              <label class="bw-label" style="margin-bottom:5px">Role</label>
-              <div class="ac-select-wrap">
-                <select
-                  class="bw-select"
-                  :value="staffDraft(u).roleKey"
-                  :disabled="saving || !canManage || !u.auth_user_id"
-                  @change="staffDrafts[staffKey(u)].roleKey = ($event.target as HTMLSelectElement).value"
-                >
-                  <option v-for="r in roles" :key="r.role_key" :value="r.role_key">{{ r.role_name }}</option>
-                </select>
+            <div class="ac-mac-section">
+              <h3>Portals</h3>
+              <PortalAccessPicker
+                variant="switches"
+                :model-value="staffDraft(openStaff).portalAccess"
+                :portals="portals"
+                :disabled="saving || !canManage || !openStaff.auth_user_id"
+                :locked-all="staffDraft(openStaff).roleKey === 'super-admin'"
+                :test-id="`staff-portal-access-${staffKey(openStaff)}`"
+                @update:model-value="editStaff(openStaff, { portalAccess: $event })"
+              />
+            </div>
+
+            <div class="ac-mac-section">
+              <h3>Stations</h3>
+              <div class="ac-mac-group ac-mac-group--pad">
+                <StationMultiSelect
+                  :model-value="staffDraft(openStaff).stationIds"
+                  :disabled="saving || !canManage || !openStaff.auth_user_id"
+                  @update:model-value="editStaff(openStaff, { stationIds: $event })"
+                />
               </div>
             </div>
 
-            <div v-if="isStaffExpanded(u)" class="ac-staff-role">
-              <label class="bw-label" style="margin-bottom:5px">Stations</label>
-              <StationMultiSelect
-                :model-value="staffDraft(u).stationIds"
-                :disabled="saving || !canManage || !u.auth_user_id"
-                @update:model-value="staffDrafts[staffKey(u)].stationIds = $event"
-              />
+            <div class="ac-mac-section">
+              <h3>What this role can do</h3>
+              <dl class="ac-mac-group">
+                <div v-for="a in roleAbilities(staffDraft(openStaff).roleKey)" :key="a.group" class="ac-mac-row">
+                  <dt>{{ a.group }}</dt>
+                  <dd>{{ a.labels.join(', ') }}</dd>
+                </div>
+                <div v-if="!roleAbilities(staffDraft(openStaff).roleKey).length" class="ac-mac-row"><dt>Nothing yet</dt><dd>This role has no permissions.</dd></div>
+              </dl>
+              <p class="ac-mac-note">These come from the role. Change them under Permission Matrix.</p>
             </div>
 
-            <div v-if="isStaffExpanded(u)" class="ac-staff-role">
-              <label class="bw-label" style="margin-bottom:5px">Portal access</label>
-              <PortalAccessPicker
-                :model-value="staffDraft(u).portalAccess"
-                :portals="portals"
-                :disabled="saving || !canManage || !u.auth_user_id"
-                :locked-all="staffDraft(u).roleKey === 'super-admin'"
-                :test-id="`staff-portal-access-${staffKey(u)}`"
-                @update:model-value="staffDrafts[staffKey(u)].portalAccess = $event"
-              />
+            <div class="ac-mac-actions">
+              <button type="button" class="ac-mac-btn ac-mac-btn--danger" :disabled="!canManage || saving || !openStaff.auth_user_id || openStaff.auth_user_id === auth.user?.id" data-testid="btn-staff-delete" @click="requestStaffDeletion(openStaff)">Delete permanently</button>
+              <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id || openStaff.auth_user_id === auth.user?.id" data-testid="btn-staff-suspend" @click="requestSuspension(openStaff)">{{ openStaff.suspended ? 'Reactivate user' : 'Suspend user' }}</button>
+              <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id" data-testid="btn-staff-reset-password" @click="requestPasswordReset(openStaff)">Reset password</button>
+              <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id" data-testid="btn-staff-revoke" @click="requestSessionRevocation(openStaff)">Revoke sessions</button>
+              <button type="button" class="ac-mac-btn" :disabled="!canManage || saving || !openStaff.auth_user_id" data-testid="btn-staff-audit" @click="viewAuditTrail(openStaff)">Audit trail</button>
+              <button type="button" class="ac-mac-btn ac-mac-btn--primary" :disabled="!canManage || saving || !openStaff.auth_user_id || !staffDraftChanged(openStaff) || !staffDraft(openStaff).stationIds.length" data-testid="btn-staff-save" @click="saveStaffChanges(openStaff)">{{ saving ? 'Saving…' : 'Save Changes' }}</button>
             </div>
-
-            <div v-if="isStaffExpanded(u)" class="ac-staff-actions">
-              <button class="bw-btn primary" :disabled="!canManage || saving || !u.auth_user_id || !staffDraftChanged(u) || !staffDraft(u).stationIds.length" @click="saveStaffChanges(u)">
-                {{ saving ? 'Saving…' : 'Save Changes' }}
-              </button>
-              <button class="bw-btn ghost" :disabled="!canManage || saving || !u.auth_user_id" @click="viewAuditTrail(u)">Audit trail</button>
-              <button class="bw-btn ghost" :disabled="!canManage || saving || !u.auth_user_id" @click="requestSessionRevocation(u)">Revoke sessions</button>
-              <button class="bw-btn ghost" :disabled="!canManage || saving || !u.auth_user_id" @click="requestPasswordReset(u)">Reset password</button>
-              <button :class="['bw-btn', u.suspended ? 'primary' : 'danger']" :disabled="!canManage || saving || !u.auth_user_id || u.auth_user_id === auth.user?.id" @click="requestSuspension(u)">
-                {{ u.suspended ? 'Reactivate user' : 'Suspend user' }}
-              </button>
-              <button class="bw-btn danger" :disabled="!canManage || saving || !u.auth_user_id || u.auth_user_id === auth.user?.id" @click="requestStaffDeletion(u)">Delete permanently</button>
-            </div>
-          </article>
+          </section>
         </div>
 
         <!-- Table -->
@@ -1918,5 +1891,62 @@ onMounted(() => { window.addEventListener('beforeunload', warnUnsaved); void loa
   .ac-staff-meta { grid-template-columns: 1fr 1fr; }
   .ac-staff-bar { flex-direction: column; align-items: stretch; }
   .ac-view-switch { align-self: flex-start; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SETTINGS VIEW AND ADD-PERSON SHEET (system-settings layout)
+   ═══════════════════════════════════════════════════════════════════════ */
+.ac-mac, .ac-sheet { --mac-accent: #0a66d0; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', var(--font-sans); }
+.ac-mac { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); border: 1px solid var(--border-strong); border-radius: 18px; overflow: hidden; background: var(--surface); box-shadow: 0 24px 60px rgba(0,0,0,.18); }
+.ac-mac-list { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--surface-2); border-right: 1px solid var(--border-strong); max-height: 980px; overflow-y: auto; }
+.ac-mac-list-title { margin: 0 0 6px; padding: 0 8px; font-size: var(--t-xs); font-weight: 600; color: var(--text-dim); }
+.ac-mac-person { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-height: 50px; padding: 7px 8px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.ac-mac-person:hover { background: var(--surface-3); }
+.ac-mac-person.is-open { background: var(--mac-accent); color: #fff; }
+.ac-mac-person-text { display: grid; min-width: 0; }
+.ac-mac-person-text strong, .ac-mac-person-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-mac-person-text strong { font-size: var(--t-sm); font-weight: 500; }
+.ac-mac-person-text small { font-size: var(--t-xs); color: var(--text-dim); }
+.ac-mac-person.is-open small { color: #fff; }
+.ac-mac-list-add { margin-top: 12px; flex-shrink: 0; }
+.ac-mac-avatar { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: rgb(var(--rc)); color: #0b0f14; font-size: var(--t-xs); font-weight: 700; }
+.ac-mac-avatar--lg { flex-basis: auto; width: 88px; height: 88px; font-size: 30px; box-shadow: 0 10px 24px rgba(0,0,0,.2); }
+.ac-mac-detail { display: flex; flex-direction: column; gap: 22px; min-width: 0; padding: 28px clamp(16px, 4vw, 44px) 32px; }
+.ac-mac-id { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.ac-mac-id h2 { margin: 8px 0 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.ac-mac-id p { margin: 0; font-size: var(--t-sm); color: var(--text-dim); overflow-wrap: anywhere; }
+.ac-mac-segments { align-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 3px; border-radius: 11px; background: var(--surface-3); }
+.ac-mac-segments button { min-height: 32px; padding: 0 16px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
+.ac-mac-segments button[aria-checked='true'] { background: var(--mac-accent); color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.ac-mac-segments button:disabled { cursor: not-allowed; opacity: .65; }
+.ac-mac-section { display: grid; gap: 8px; }
+.ac-mac-section h3, .ac-mac-section h4 { margin: 0 0 0 14px; font-size: var(--t-sm); font-weight: 600; color: var(--text); }
+.ac-mac-group { margin: 0; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
+.ac-mac-group--pad { padding: 10px 14px; }
+.ac-mac-row { display: grid; grid-template-columns: minmax(100px, 160px) minmax(0, 1fr); gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--border); font-size: var(--t-sm); }
+.ac-mac-row:last-child { border-bottom: 0; }
+.ac-mac-row dt { color: var(--text); font-weight: 500; }
+.ac-mac-row dd { margin: 0; color: var(--text-dim); text-align: right; }
+.ac-mac-note { margin: 0 14px; font-size: var(--t-xs); color: var(--text-dim); }
+.ac-mac-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.ac-mac-btn { min-height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.ac-mac-btn:disabled { cursor: not-allowed; opacity: .5; }
+.ac-mac-btn--danger { color: var(--danger); margin-right: auto; }
+.ac-mac-btn--primary { border-color: var(--mac-accent); background: var(--mac-accent); color: #fff; font-weight: 600; }
+.ac-mac-person:focus-visible, .ac-mac-segments button:focus-visible, .ac-mac-btn:focus-visible { outline: 3px solid var(--mac-accent); outline-offset: 2px; }
+.ac-invite.ac-sheet { width: min(520px, 100%); max-height: 90vh; overflow-y: auto; padding: 24px; border-radius: 18px; background: linear-gradient(var(--surface-2), var(--surface-2)), var(--bg, #0f1a14); }
+.ac-sheet h3 { margin: 0 0 16px; text-align: center; font-size: var(--t-lg); font-weight: 700; }
+.ac-invite.ac-sheet form { display: flex; flex-direction: column; gap: 14px; padding: 0; overflow: visible; max-height: none; }
+.ac-mac-field { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--border); font-size: var(--t-sm); color: var(--text); }
+.ac-mac-field:last-child { border-bottom: 0; }
+.ac-mac-field span { width: 56px; flex-shrink: 0; }
+.ac-mac-field input { flex: 1; min-width: 0; height: 34px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
+.ac-mac-field input:focus-visible { outline: 3px solid var(--mac-accent); }
+.ac-sheet-foot-note { text-align: center; }
+@media (max-width: 760px) {
+  .ac-mac { grid-template-columns: minmax(0, 1fr); }
+  .ac-mac-list { max-height: 260px; border-right: 0; border-bottom: 1px solid var(--border-strong); }
+  .ac-mac-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ac-mac-row dd { text-align: left; }
 }
 </style>
