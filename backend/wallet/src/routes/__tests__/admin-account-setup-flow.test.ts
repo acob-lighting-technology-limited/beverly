@@ -93,7 +93,7 @@ describe('POST /api/v1/admin/account-setup (invitee sets a password)', () => {
         try {
             const response = await post(instance, strongPassword);
             expect(response.statusCode, response.body).toBe(200);
-            expect(response.json()).toEqual({ ok: true });
+            expect(response.json()).toMatchObject({ ok: true });
             expect(db.passwordUpdates).toEqual([{ userId: 'auth-1', password: strongPassword }]);
             expect(db.profileUpdates).toHaveLength(1);
             expect(db.profileUpdates[0]).toMatchObject({ password_reset_required: false, password_session_id: null });
@@ -106,7 +106,10 @@ describe('POST /api/v1/admin/account-setup (invitee sets a password)', () => {
         db.staff = invitee({ portal_access: ['call'] });
         const instance = await app();
         try {
-            expect((await post(instance, strongPassword)).statusCode).toBe(200);
+            const response = await post(instance, strongPassword);
+            expect(response.statusCode).toBe(200);
+            // The setup page uses this to link to a portal they can actually sign in to.
+            expect(response.json()).toEqual({ ok: true, portals: ['call'] });
         } finally { await instance.close(); }
     });
 

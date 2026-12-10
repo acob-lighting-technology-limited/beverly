@@ -68,7 +68,8 @@ import { useRoute, useRouter } from 'vue-router';
 import AccountMenu from './shell/AccountMenu.vue';
 import { usePueLiveStore } from './stores/pue-live-store.js';
 import { useBatterySwapAuthStore } from './stores/auth';
-import { SESSION_EXPIRED_EVENT } from './services/pue-api.js';
+import { ACCESS_DENIED_EVENT, SESSION_EXPIRED_EVENT } from './services/pue-api.js';
+import { sessionChange } from '../../../src/services/session-sync.mjs';
 import { SESSION_REFRESHED_EVENT, startSessionKeeper, stopSessionKeeper } from './lib/session.js';
 import { loadTheme, palette, pueLogo, theme } from './lib/theme.js';
 import { SCREEN_NEEDS } from './lib/pue-permissions.js';
@@ -161,6 +162,20 @@ function onSessionRefreshed(event: Event) {
   auth.applyRefreshed(detail.accessToken, detail.user as never);
 }
 
+/* A sign-in or sign-out in another tab changes who this tab's requests run as. */
+const TOKEN_KEY = 'beverly.battery_swap.access_token';
+function onOtherTab(event: StorageEvent) {
+  if (event.key !== null && event.key !== TOKEN_KEY) return;
+  if (!auth.isAuthenticated || !auth.user) return;
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (token && sessionChange(auth.user.id, token) === 'adopt') auth.applyRefreshed(token, null);
+  else window.location.reload();
+}
+/* The server refused something this screen offered, so the role may have changed. */
+function onAccessDenied() {
+  void auth.refreshPermissions();
+}
+
 function onSessionExpired() {
   stopSessionKeeper();
   if (route.path === '/login') return;
@@ -184,6 +199,8 @@ function onImgError(e: Event) {
 
 onBeforeUnmount(() => {
   window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+  window.removeEventListener('storage', onOtherTab);
+  window.removeEventListener(ACCESS_DENIED_EVENT, onAccessDenied);
   window.removeEventListener(SESSION_REFRESHED_EVENT, onSessionRefreshed);
   stopSessionKeeper();
   window.removeEventListener('resize', placeLens);
@@ -192,6 +209,8 @@ onBeforeUnmount(() => {
 
 onMounted(() => {
   window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+  window.addEventListener('storage', onOtherTab);
+  window.addEventListener(ACCESS_DENIED_EVENT, onAccessDenied);
   window.addEventListener(SESSION_REFRESHED_EVENT, onSessionRefreshed);
   window.addEventListener('resize', placeLens);
   document.addEventListener('keydown', onKey);

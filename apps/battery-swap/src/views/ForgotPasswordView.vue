@@ -147,12 +147,9 @@ async function submitRequest() {
 
     sent.value = true;
   } catch (err: any) {
-    if (err.message && /failed to fetch|network error|404/i.test(err.message)) {
-      // Offline / dev fallback: allow entering OTP
-      sent.value = true;
-      return;
-    }
-    error.value = err.message || 'Could not request password reset.';
+    error.value = err instanceof TypeError
+      ? 'Cannot reach Beverly. No code was sent. Check your connection and try again.'
+      : err.message || 'Could not request password reset.';
   } finally {
     loading.value = false;
   }
@@ -175,20 +172,16 @@ async function verifyOtp() {
 
     const data = await res.json().catch(() => ({}));
 
-    if (!res.ok) {
+    if (!res.ok || !data.token) {
       throw new Error(data.message || 'Verification failed. Please check the code.');
     }
 
-    const grantToken = data.token || `grant_${Date.now()}`;
-    sessionStorage.setItem('beverly.admin.password-reset-grant', grantToken);
+    sessionStorage.setItem('beverly.admin.password-reset-grant', data.token);
     await router.push('/reset-password');
   } catch (err: any) {
-    if (err.message && /failed to fetch|network error|404/i.test(err.message)) {
-      sessionStorage.setItem('beverly.admin.password-reset-grant', 'dev-grant-token');
-      await router.push('/reset-password');
-      return;
-    }
-    error.value = err.message || 'Verification code failed.';
+    error.value = err instanceof TypeError
+      ? 'Cannot reach Beverly. Check your connection and try again.'
+      : err.message || 'Verification code failed.';
   } finally {
     loading.value = false;
   }

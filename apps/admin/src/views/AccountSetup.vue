@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { evaluateVendorPassword } from '@beverly/tokens/password-policy';
 import { ApiError, api } from '../lib/api';
+import { staffPortalDestinations } from '../../../../src/services/staff-portal-destinations.mjs';
 
 const token = ref('');
 const password = ref('');
@@ -10,6 +11,12 @@ const loading = ref(false);
 const error = ref('');
 const complete = ref(false);
 const evaluation = computed(() => evaluateVendorPassword(password.value));
+/** Portals this account may use, as the server reported them after activation. */
+const portals = ref<string[]>([]);
+/** Wallet Admin's own sign-in unless this account cannot use it. */
+const elsewhere = computed(() => (!portals.value.length || portals.value.includes('staff_wallet')
+  ? []
+  : staffPortalDestinations('staff_wallet', portals.value, import.meta.env)));
 const valid = computed(() => Boolean(token.value) && evaluation.value.valid && password.value === confirmation.value);
 
 onMounted(() => {
@@ -24,9 +31,10 @@ async function submit() {
   loading.value = true;
   error.value = '';
   try {
-    await api.post('/api/v1/admin/account-setup', { password: password.value }, {
+    const result = await api.post<{ portals?: string[] }>('/api/v1/admin/account-setup', { password: password.value }, {
       headers: { Authorization: `Bearer ${token.value}` },
     });
+    portals.value = result?.portals ?? [];
     complete.value = true;
   } catch (cause) {
     error.value = cause instanceof ApiError ? cause.message : 'Account setup failed. Ask a Super Admin to send a new invitation.';
@@ -42,8 +50,14 @@ async function submit() {
       <template v-if="complete">
         <p class="eyebrow">Account ready</p>
         <h1 class="bw-h1">Your password is set</h1>
-        <p class="bw-muted">Sign in to Beverly Admin with your work email and new password.</p>
-        <router-link class="bw-btn primary" to="/login">Sign in</router-link>
+        <template v-if="elsewhere.length">
+          <p class="bw-muted">Sign in with your work email and new password.</p>
+          <a v-for="portal in elsewhere" :key="portal.key" class="bw-btn primary" :href="portal.href" :data-testid="`setup-signin-${portal.key}`">Sign in to {{ portal.label }}</a>
+        </template>
+        <template v-else>
+          <p class="bw-muted">Sign in to Beverly Admin with your work email and new password.</p>
+          <router-link class="bw-btn primary" to="/login">Sign in</router-link>
+        </template>
       </template>
       <form v-else @submit.prevent="submit">
         <p class="eyebrow">Staff invitation</p>

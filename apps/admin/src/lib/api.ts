@@ -27,8 +27,10 @@ const BASE = normalizeBaseUrl(import.meta.env.VITE_API_BASE);
 export const API_BASE = BASE;
 /** Identifies Wallet Admin to the backend's per-portal access check (users.portal_access). */
 export const STAFF_PORTAL_HEADERS = { 'X-Beverly-Portal': 'staff_wallet' } as const;
-const STAFF_ACCESS_TOKEN_KEY = 'beverly.staff.access_token';
+export const STAFF_ACCESS_TOKEN_KEY = 'beverly.staff.access_token';
 const REQUEST_TIMEOUT_MS = 20_000;
+/** Fired when the server refuses an action for lack of permission. */
+export const ACCESS_DENIED_EVENT = 'beverly:staff-access-denied';
 
 export class ApiError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) {
@@ -127,6 +129,9 @@ async function request<T>(method: string, path: string, body?: unknown, init: Re
             // into a login redirect. MFA is challenged only for an explicit
             // write request, such as previewing or executing a transfer.
             if (method !== 'GET' && method !== 'HEAD' && res.status === 403 && json?.error === 'mfa_required') handleMfaRequired();
+            if (method !== 'GET' && method !== 'HEAD' && res.status === 403 && (json?.error === 'permission_denied' || json?.error === 'forbidden')) {
+                window.dispatchEvent(new CustomEvent(ACCESS_DENIED_EVENT));
+            }
             throw new ApiError(res.status, json?.error ?? 'http_error', json?.message ?? res.statusText, json?.details ?? json);
         }
         return unwrapEnvelope<T>(json);

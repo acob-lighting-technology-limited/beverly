@@ -13,6 +13,8 @@ import { SESSION_EXPIRED_EVENT, refreshSession } from "../lib/session.js";
 
 // The session-expired event and the renewal logic live in lib/session.js; re-exported for App.vue.
 export { SESSION_EXPIRED_EVENT };
+/** Fired when the server refuses an action for lack of permission. */
+export const ACCESS_DENIED_EVENT = "pue:access-denied";
 
 /** Raised for every failed registry call. `code` mirrors the server's error code. */
 export class PueApiError extends Error {
@@ -80,6 +82,7 @@ async function request(method, path, body, options = {}) {
     // A bare server error with no body usually means the API is not running (for example the local wallet backend on port 4000).
     throw new PueApiError("Beverly's server did not answer. If you are running this locally, start the wallet backend (port 4000).", "server_unreachable", response.status);
   }
+  if (method !== "GET" && response.status === 403 && data.error === "permission_denied") globalThis.dispatchEvent?.(new CustomEvent(ACCESS_DENIED_EVENT));
   if (!response.ok) {
     throw new PueApiError(data.message || `Request failed (${response.status}).`, data.error || "request_failed", response.status, data);
   }
