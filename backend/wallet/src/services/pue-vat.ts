@@ -3,7 +3,7 @@
  * Separate from the vending VAT policy (services/vat-policy.ts).
  *
  * A sale total is always what the customer pays. The VAT inside it is frozen onto the sale by the
- * database (migration 20261213100000); this module only checks what is about to be sold.
+ * database (migration 20261213110000); this module only checks what is about to be sold.
  * Used by: routes/pue-appliances.ts, services/pue-appliances.ts, services/pue-registry.ts.
  */
 import { z } from 'zod';

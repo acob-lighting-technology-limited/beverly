@@ -1,4 +1,4 @@
--- Rolls back 20261213100000_pue_vat.sql. Destroys the VAT recorded on sales; export it first.
+-- Rolls back 20261213110000_pue_vat.sql. Destroys the VAT recorded on sales; export it first.
 -- Roll the backend back too: it reads these columns.
 drop trigger if exists pue_appliance_sales_apply_vat on public.pue_appliance_sales;
 drop trigger if exists pue_appliance_sales_keep_vat on public.pue_appliance_sales;
