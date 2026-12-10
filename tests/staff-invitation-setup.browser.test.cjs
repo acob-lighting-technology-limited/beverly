@@ -50,6 +50,10 @@ function startServer() {
     await page.goto(`${base}/wallet-admin/setup-account#access_token=invitation-test-token`);
     await page.getByRole("heading", { name: "Set up your account" }).waitFor({ timeout: 10000 });
     assert.equal(new URL(page.url()).pathname, "/wallet-admin/setup-account");
+
+    await page.reload();
+
+    await page.locator("#setup-password").waitFor();
     assert.equal(new URL(page.url()).hash, "", "The recovery token must be cleared from browser history.");
     await context.close();
 

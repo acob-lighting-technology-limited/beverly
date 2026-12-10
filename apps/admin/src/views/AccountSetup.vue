@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { evaluateVendorPassword } from '@beverly/tokens/password-policy';
 import { ApiError, api } from '../lib/api';
+import { SETUP_TOKEN_KEY, takeSetupToken } from '../../../../src/services/setup-token.mjs';
 import { staffPortalDestinations } from '../../../../src/services/staff-portal-destinations.mjs';
 
 const token = ref('');
@@ -10,6 +11,8 @@ const confirmation = ref('');
 const loading = ref(false);
 const error = ref('');
 const complete = ref(false);
+/** No usable token: the form could never submit, so it is not shown. */
+const linkDead = ref(false);
 const evaluation = computed(() => evaluateVendorPassword(password.value));
 /** Portals this account may use, as the server reported them after activation. */
 const portals = ref<string[]>([]);
@@ -20,10 +23,9 @@ const elsewhere = computed(() => (!portals.value.length || portals.value.include
 const valid = computed(() => Boolean(token.value) && evaluation.value.valid && password.value === confirmation.value);
 
 onMounted(() => {
-  const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  token.value = fragment.get('access_token') ?? '';
+  token.value = takeSetupToken(window.location.hash, window.sessionStorage);
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  if (!token.value) error.value = 'This invitation is invalid or has expired. Ask a Super Admin to send a new invitation.';
+  linkDead.value = !token.value;
 });
 
 async function submit() {
@@ -35,8 +37,13 @@ async function submit() {
       headers: { Authorization: `Bearer ${token.value}` },
     });
     portals.value = result?.portals ?? [];
+    window.sessionStorage.removeItem(SETUP_TOKEN_KEY);
     complete.value = true;
   } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) {
+      window.sessionStorage.removeItem(SETUP_TOKEN_KEY);
+      linkDead.value = true;
+    }
     error.value = cause instanceof ApiError ? cause.message : 'Account setup failed. Ask a Super Admin to send a new invitation.';
   } finally {
     loading.value = false;
@@ -58,6 +65,13 @@ async function submit() {
           <p class="bw-muted">Sign in to Beverly Admin with your work email and new password.</p>
           <router-link class="bw-btn primary" to="/login">Sign in</router-link>
         </template>
+      </template>
+      <template v-else-if="linkDead">
+        <p class="eyebrow">Staff invitation</p>
+        <h1 class="bw-h1">This link no longer works</h1>
+        <p class="bw-muted" role="alert">Invite links work once and expire after a short time. Ask a Super Admin to press Resend invite, then open the newest email.</p>
+        <p class="bw-muted">Already set your password?</p>
+        <router-link class="bw-btn primary" to="/login" data-testid="setup-dead-signin">Sign in</router-link>
       </template>
       <form v-else @submit.prevent="submit">
         <p class="eyebrow">Staff invitation</p>
