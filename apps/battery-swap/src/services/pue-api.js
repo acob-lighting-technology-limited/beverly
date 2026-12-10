@@ -128,6 +128,12 @@ export const pueApi = {
   async getApplianceLifecycle(id) {
     return (await request("GET", `/appliance-units/${id}/lifecycle`)).unit;
   },
+  async getVatSettings() {
+    return (await request("GET", "/vat-settings")).settings;
+  },
+  async updateVatSettings(settings) {
+    return (await request("PATCH", "/vat-settings", settings)).settings;
+  },
   async getAppliancePaymentSettings() {
     return (await request("GET", "/appliance-payment-settings")).settings;
   },

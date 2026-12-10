@@ -252,12 +252,13 @@
             </select>
           </div>
           <div class="reg-field">
-            <label class="reg-label" for="asale-total">Price (₦) <span class="reg-req" aria-hidden="true">*</span></label>
+            <label class="reg-label" for="asale-total">{{ saleQuote.mode === 'exclusive' ? 'Price before VAT (₦)' : 'Price (₦)' }} <span class="reg-req" aria-hidden="true">*</span></label>
             <input id="asale-total" v-model="sell.total" class="reg-input" inputmode="decimal" autocomplete="off" data-testid="asale-total" />
+            <p v-if="saleQuote.mode !== 'none' && saleQuote.totalMinor" class="reg-help" role="status" data-testid="asale-vat">Customer pays {{ nairaFromMinor(saleQuote.totalMinor) }}, including {{ nairaFromMinor(saleQuote.vatMinor) }} VAT at {{ formatVatRate(saleQuote.rate) }}.</p>
           </div>
           <label v-if="sell.saleType === 'full'" class="sales-overdue">
             <input v-model="sell.paidInFull" type="checkbox" data-testid="asale-deposit" />
-            Full payment already received · {{ nairaFromMinor(minorFromNaira(sell.total) ?? 0) }}
+            Full payment already received · {{ nairaFromMinor(saleQuote.totalMinor ?? 0) }}
           </label>
           <div v-else class="reg-field">
             <label class="reg-label" for="asale-deposit-amount">Deposit (₦) <span class="reg-req" aria-hidden="true">*</span></label>
@@ -269,8 +270,8 @@
         <div v-else>
           <div class="app-plan app-review" data-testid="asale-review-summary">
             <strong>{{ sell.customer?.full_name ?? 'Customer' }}</strong>
-            <span>{{ selectedUnitLabel }} · {{ nairaFromMinor(minorFromNaira(sell.total)) }}</span>
-            <small>{{ sell.saleType === 'instalment' ? `Deposit (month 1): ${nairaFromMinor(minorFromNaira(sell.deposit) ?? 0)}` : `Paid now: ${nairaFromMinor(sell.paidInFull ? minorFromNaira(sell.total) ?? 0 : 0)}` }}{{ sell.meterId ? ` · Meter ${sell.meterId}` : '' }}{{ sell.customer?.station_id ? ` · Station ${sell.customer.station_id}` : '' }}</small>
+            <span>{{ selectedUnitLabel }} · {{ nairaFromMinor(saleQuote.totalMinor) }}{{ saleQuote.mode !== 'none' ? ` (VAT ${nairaFromMinor(saleQuote.vatMinor)})` : '' }}</span>
+            <small>{{ sell.saleType === 'instalment' ? `Deposit (month 1): ${nairaFromMinor(minorFromNaira(sell.deposit) ?? 0)}` : `Paid now: ${nairaFromMinor(sell.paidInFull ? saleQuote.totalMinor ?? 0 : 0)}` }}{{ sell.meterId ? ` · Meter ${sell.meterId}` : '' }}{{ sell.customer?.station_id ? ` · Station ${sell.customer.station_id}` : '' }}</small>
           </div>
           <template v-if="sell.saleType === 'instalment'">
             <div class="reg-field"><label class="reg-label" for="asale-term">Payment term</label><select id="asale-term" v-model.number="sell.termMonths" class="reg-input" data-testid="asale-term"><option :value="13">13 months</option><option :value="18">18 months</option><option :value="24">24 months</option></select></div>
@@ -421,6 +422,7 @@
           </section>
           <dl class="live-metrics">
             <div><dt>Price</dt><dd>{{ nairaFromMinor(detail.total_minor) }}</dd></div>
+            <div v-if="detail.vat_minor > 0" data-testid="asale-detail-vat"><dt>VAT included ({{ formatVatRate(detail.vat_rate_basis_points) }})</dt><dd>{{ nairaFromMinor(detail.vat_minor) }}</dd></div>
             <div><dt>Paid</dt><dd>{{ nairaFromMinor(detail.paidMinor) }}</dd></div>
             <div><dt>Balance</dt><dd>{{ nairaFromMinor(detail.balanceMinor) }}</dd></div>
             <div><dt>Status</dt><dd>{{ detail.status }}</dd></div>
@@ -549,6 +551,7 @@ import { vDialogFocus } from "../services/dialog-focus.js";
 import SerialScanner from "./SerialScanner.vue";
 import { formatPueDate, minorFromNaira, nairaFromMinor, pueApi } from "../services/pue-api.js";
 import { recordLabel } from "../services/registry-config.js";
+import { formatVatRate, quoteVat } from "../lib/pue-vat.js";
 
 const store = usePueAppliancesStore();
 const props = defineProps({ repayments: Boolean });
@@ -590,8 +593,15 @@ const unitChoices = computed(() =>
   (registry.options["appliance-units"] ?? []).filter((u) => u.status === "in_stock" && sameStation(u.station_id, sell.customer?.station_id)).map((u) => ({ id: u.id, label: recordLabel("appliance-units", u) }))
 );
 const selectedUnitLabel = computed(() => unitChoices.value.find((u) => u.id === sell.applianceId)?.label ?? "Appliance unit");
+const vatSettings = ref(null);
+const selectedType = computed(() => {
+  const unit = (registry.options["appliance-units"] ?? []).find((u) => u.id === sell.applianceId);
+  return (registry.options["appliance-types"] ?? []).find((t) => t.id === unit?.type_id);
+});
+/** The typed price turned into what the customer pays. */
+const saleQuote = computed(() => quoteVat(minorFromNaira(sell.total), selectedType.value?.vat_mode, vatSettings.value));
 const planPreview = computed(() => {
-  const total = minorFromNaira(sell.total) ?? 0;
+  const total = saleQuote.value.totalMinor ?? 0;
   const remaining = Math.max(0, total - (minorFromNaira(sell.deposit) ?? 0));
   const months = sell.termMonths - 1; // month 1 is the deposit
   const monthly = Math.floor(remaining / months);
@@ -600,7 +610,7 @@ const planPreview = computed(() => {
 const depositProblem = () => {
   if (sell.saleType !== "instalment") return "";
   const deposit = minorFromNaira(sell.deposit);
-  return deposit > 0 && deposit < (minorFromNaira(sell.total) ?? 0) ? "" : "Enter a deposit above zero and below the price.";
+  return deposit > 0 && deposit < (saleQuote.value.totalMinor ?? 0) ? "" : "Enter a deposit above zero and below the price.";
 };
 const recoveryReason = (reason) => (reason?.startsWith("instalment:") ? "Repayment month overdue (opened automatically)." : reason);
 /** Plans made before the deposit became month 1 have a month 1 that is a normal repayment. */
@@ -636,7 +646,9 @@ async function openSell() {
   store.customers = [];
   problems.value = [];
   mode.value = "sell";
-  await Promise.all([registry.loadOptions("appliance-units"), registry.loadOptions("appliance-types")]);
+  vatSettings.value = null;
+  const [, , vat] = await Promise.all([registry.loadOptions("appliance-units"), registry.loadOptions("appliance-types"), pueApi.getVatSettings().catch((failure) => { problems.value = [failure.message]; return null; })]);
+  vatSettings.value = vat;
 }
 function validateSellStep(step) {
   problems.value = [];
@@ -644,7 +656,7 @@ function validateSellStep(step) {
     if (!sell.customer || !sell.meterId) problems.value.push("Choose a Beverly customer and an account meter.");
     return problems.value.length === 0;
   }
-  const total = minorFromNaira(sell.total);
+  const total = saleQuote.value.totalMinor;
   if (step === 2) {
     if (!sell.applianceId) problems.value.push("Choose an appliance unit.");
     if (total === null || total <= 0) problems.value.push("Enter the price in naira.");
@@ -722,7 +734,7 @@ function onUnitChosen() {
 async function submitSell() {
   if (saving.value) return;
   problems.value = [];
-  const total = minorFromNaira(sell.total);
+  const total = saleQuote.value.totalMinor;
   const deposit = sell.saleType === "instalment" ? minorFromNaira(sell.deposit) : (sell.paidInFull ? total ?? 0 : 0);
   if (!sell.customer || !sell.meterId) problems.value.push("Choose a Beverly customer and an account meter.");
   if (!sell.termsAccepted) problems.value.push("Confirm the customer agrees to the sale and payment terms.");
@@ -738,6 +750,7 @@ async function submitSell() {
       applianceId: sell.applianceId, customerId: sell.customer.id, meterId: sell.meterId, saleType: sell.saleType, termsVersion: "pue-sale-v2",
       contactPhone: sell.contactPhone || null,
       totalMinor: total, depositMinor: deposit, depositMethod: sell.depositMethod,
+      ...(saleQuote.value.mode === "exclusive" ? { priceBeforeVatMinor: minorFromNaira(sell.total) } : {}),
       termMonths: sell.saleType === "instalment" ? sell.termMonths : null, firstDueOn: sell.saleType === "instalment" ? sell.firstDueOn : null,
       overdueAction: sell.overdueAction, graceDays: sell.graceDays
     });

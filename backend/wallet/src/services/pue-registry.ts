@@ -8,6 +8,7 @@
  * Used by: routes/pue-registry.ts. Tables: supabase/migrations/20261117120000_pue_registry.sql.
  */
 import { z } from 'zod';
+import { assertVatTotal, getPueVatSettings, vatMode, type VatMode } from './pue-vat.js';
 import { adminClient } from '../db/supabase.js';
 
 export class PueRegistryError extends Error {
@@ -45,6 +46,7 @@ const stationBase = z.object({
 const bikeBase = z.object({
     serialNumber: text(3, 64), model: optionalText(120),
     status: z.enum(['in_stock', 'sold', 'repossessed', 'retired']).optional(), siteId: uuid.nullable().optional(),
+    vatMode: vatMode.optional(),
 });
 const batteryBase = z.object({
     batteryNumber: text(3, 64), serialNumber: optionalText(64), imsi: optionalText(32),
@@ -147,6 +149,7 @@ export async function updateRegistry(resource: RegistryResource, id: string, bod
 export const assignBikeSchema = z.object({
     riderId: uuid, bikeId: uuid, saleType: z.enum(['full', 'instalment']),
     totalMinor: z.number().int().min(0).max(10_000_000_000), depositMinor: z.number().int().min(0).default(0),
+    priceBeforeVatMinor: z.number().int().min(0).max(10_000_000_000).optional(),
 }).strict().refine((v) => v.depositMinor <= v.totalMinor, { message: 'The deposit cannot be more than the total.', path: ['depositMinor'] })
     // A full sale is paid in one go, so the deposit must be the whole price or nothing is outstanding to track.
     .refine((v) => v.saleType === 'instalment' || v.depositMinor === 0 || v.depositMinor === v.totalMinor, { message: 'A full sale takes the whole price, or no deposit.', path: ['depositMinor'] });
@@ -157,6 +160,12 @@ export const endAssignmentSchema = z.object({
 
 export async function assignBike(body: unknown, actorId: string) {
     const input = assignBikeSchema.parse(body);
+    const vat = await getPueVatSettings();
+    if (vat.enabled) {
+        const { data: bike, error: bikeError } = await adminClient.from('pue_bikes').select('vat_mode').eq('id', input.bikeId).maybeSingle();
+        if (bikeError) throw mapDbError(bikeError);
+        assertVatTotal((bike as { vat_mode?: VatMode } | null)?.vat_mode ?? 'none', vat, input.totalMinor, input.priceBeforeVatMinor);
+    }
     const { data, error } = await adminClient.rpc('pue_assign_bike', {
         p_rider_id: input.riderId, p_bike_id: input.bikeId, p_sale_type: input.saleType,
         p_total_minor: input.totalMinor, p_deposit_minor: input.depositMinor, p_actor: actorId,

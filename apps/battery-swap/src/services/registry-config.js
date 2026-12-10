@@ -7,6 +7,7 @@
  */
 
 import { minorFromNaira, nairaFromMinor } from "./pue-api.js";
+import { VAT_MODE_OPTIONS } from "../lib/pue-vat.js";
 
 const STATUS3 = [["planned", "Planned"], ["active", "Active"], ["inactive", "Inactive"]];
 
@@ -64,7 +65,8 @@ export const RESOURCES = {
       { key: "serialNumber", row: "serial_number", label: "Serial number", type: "text", required: true },
       { key: "model", row: "model", label: "Model", type: "text" },
       { key: "status", row: "status", label: "Status", type: "select", options: [["in_stock", "In stock"], ["sold", "Sold"], ["repossessed", "Repossessed"], ["retired", "Retired"]], default: "in_stock" },
-      { key: "siteId", row: "site_id", label: "Stocked at", type: "select", lookup: "sites" }
+      { key: "siteId", row: "site_id", label: "Stocked at", type: "select", lookup: "sites" },
+      { key: "vatMode", row: "vat_mode", label: "VAT", type: "select", options: VAT_MODE_OPTIONS, default: "none", help: "Applies to new sales while PUE VAT is switched on in Settings." }
     ]
   },
   batteries: {
@@ -117,6 +119,7 @@ RESOURCES["appliance-types"] = {
     { key: "name", label: "Appliance" },
     { key: "category", label: "Category", map: { fridge: "Fridge", freezer: "Freezer", grinder: "Grinder", other: "Other" } },
     { key: "default_price_minor", label: "Standard price", money: true },
+    { key: "vat_mode", label: "VAT", map: Object.fromEntries(VAT_MODE_OPTIONS) },
     { key: "active", label: "Listed", map: { true: "Yes", false: "No" } }
   ],
   fields: [
@@ -124,6 +127,7 @@ RESOURCES["appliance-types"] = {
     { key: "category", row: "category", label: "Category", type: "select", lookup: "appliance-categories", required: true, default: "other", help: "Add more choices under Appliance categories." },
     { key: "defaultPriceMinor", row: "default_price_minor", label: "Standard price (₦)", type: "naira", help: "For example 900,000. Leave empty if the price varies." },
     { key: "warrantyMonths", row: "warranty_months", label: "Warranty (months)", type: "number", help: "Counted from the sale date. Leave empty if not known; enter 0 for no warranty." },
+    { key: "vatMode", row: "vat_mode", label: "VAT", type: "select", options: VAT_MODE_OPTIONS, default: "none", help: "Applies to new sales while PUE VAT is switched on in Settings." },
     { key: "notes", row: "notes", label: "Notes", type: "text" }
   ]
 };

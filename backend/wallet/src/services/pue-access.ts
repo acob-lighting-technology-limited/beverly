@@ -102,6 +102,8 @@ export const PUE_ROUTE_PERMISSIONS: Readonly<Record<string, Needs>> = {
     'POST /swaps/:id/cancel': 'pue.swaps.manage',
     'POST /yunhe/command': 'pue.battery.operate',
     // Settings
+    'GET /vat-settings': ['pue.sales.view', 'pue.sales.create', 'pue.stock.view', 'pue.registry.view', 'pue.settings.manage'],
+    'PATCH /vat-settings': 'pue.settings.manage',
     'PATCH /appliance-payment-settings': 'pue.settings.manage',
     'PATCH /appliance-summary-settings': 'pue.settings.manage',
     'PATCH /escalation-settings': 'pue.settings.manage',
