@@ -1,4 +1,5 @@
 import { formatAnnouncementMarkup } from '@beverly/tokens/notification-content';
+import { isChristmasPeriod, RIBBON } from '@beverly/tokens/season-window';
 
 /**
  * Transactional email templates.
@@ -85,6 +86,13 @@ function layout(opts: LayoutOpts): string {
            </td></tr>`
         : '';
 
+    // Christmas ribbon above the card. A table, because Outlook ignores CSS gradients.
+    const ribbon = isChristmasPeriod(new Date(), process.env.SEASONAL_THEME)
+        ? `<tr><td style="padding:0 4px 12px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${[...RIBBON, ...RIBBON, ...RIBBON, ...RIBBON]
+            .map((part) => `<td width="${(part.weight / 2.88).toFixed(2)}%" height="4" style="height:4px;font-size:0;line-height:0;background:${part.color};">&nbsp;</td>`)
+            .join('')}</tr></table></td></tr>`
+        : '';
+
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -124,6 +132,8 @@ function layout(opts: LayoutOpts): string {
             </td></tr>
           </table>
         </td></tr>
+
+        ${ribbon}
 
         <!-- card -->
         <tr><td>

@@ -8,11 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from '../config/env.js';
+import { isChristmasPeriod } from '@beverly/tokens/season-window';
 
 let client: Resend | null = null;
-let brandLogo: Buffer | null = null;
+let brandLogo: { file: string; content: Buffer } | null = null;
 const here = path.dirname(fileURLToPath(import.meta.url));
-const BRAND_LOGO_PATH = path.resolve(here, '..', 'emails', 'assets', 'beverly-logo.png');
+const asset = (file: string) => path.resolve(here, '..', 'emails', 'assets', file);
 
 function getClient(): Resend {
     if (!env.RESEND_API_KEY) {
@@ -34,10 +35,12 @@ export interface SendEmailOpts {
 
 function inlineBrandAttachments(html: string) {
     if (!html.includes('cid:beverly-logo')) return undefined;
-    if (!brandLogo) brandLogo = fs.readFileSync(BRAND_LOGO_PATH);
+    const christmas = isChristmasPeriod(new Date(), process.env.SEASONAL_THEME);
+    const file = christmas ? 'beverly-logo-christmas.png' : 'beverly-logo.png';
+    if (brandLogo?.file !== file) brandLogo = { file, content: fs.readFileSync(asset(file)) };
     return [{
         filename: 'beverly-logo.png',
-        content: brandLogo,
+        content: brandLogo.content,
         contentType: 'image/png',
         inlineContentId: 'beverly-logo',
     }];

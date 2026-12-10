@@ -1,3 +1,4 @@
+import { RIBBON_CSS } from './season-window.js';
 const DANGEROUS_FORMULA = /^[\t\r ]*[=+\-@]/;
 
 export function sanitizeSpreadsheetValue(value) {
@@ -231,6 +232,13 @@ export function resolveWalletPrintBranding(source = typeof document === 'undefin
     }
 }
 
+/** Christmas ribbon for printed reports, in season and while the user has the look on. */
+function seasonRibbon() {
+    return globalThis.document?.documentElement?.dataset?.season
+        ? `<div style="height:5px;margin-bottom:16px;background:${RIBBON_CSS}"></div>`
+        : '';
+}
+
 export function buildPrintDocument({ title, subtitle = '', rows, columns, meta = [], theme = 'light', logoUrl = '' }) {
     const resolvedTheme = theme === 'dark' ? 'dark' : 'light';
     const metaMarkup = meta.map((item) => (
@@ -251,7 +259,7 @@ export function buildPrintDocument({ title, subtitle = '', rows, columns, meta =
         table{width:100%;border-collapse:collapse;font-size:11px}th{text-align:left;background:var(--head);padding:8px;color:var(--muted)}td{padding:7px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
         tr:nth-child(even) td{background:var(--stripe)}footer{margin-top:24px;padding-top:10px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;text-align:center}
         @page{size:landscape;margin:12mm}@media print{body{margin:0}thead{display:table-header-group}tr{break-inside:avoid}}
-      </style></head><body><header><div class="brand">${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="Beverly" onerror="this.hidden=true">` : ''}<div><div class="brand-name">Beverly</div><h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}</div></div><div class="stamp">Beverly Wallet<br>Generated ${escapeHtml(new Date().toLocaleString())}</div></header>
+      </style></head><body>${seasonRibbon()}<header><div class="brand">${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="Beverly" onerror="this.hidden=true">` : ''}<div><div class="brand-name">Beverly</div><h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}</div></div><div class="stamp">Beverly Wallet<br>Generated ${escapeHtml(new Date().toLocaleString())}</div></header>
       ${metaMarkup ? `<div class="metas">${metaMarkup}</div>` : ''}<table><thead><tr>${columns.map((column) => `<th>${escapeHtml(column.header)}</th>`).join('')}</tr></thead><tbody>${tableRows}</tbody></table>
       <footer>Confidential Beverly wallet record.</footer><script>window.addEventListener('load',async()=>{await Promise.all(Array.from(document.images).map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.addEventListener('load',resolve,{once:true});img.addEventListener('error',resolve,{once:true})})));setTimeout(()=>window.print(),100)});<\/script></body></html>`;
 }

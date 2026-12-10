@@ -1,3 +1,6 @@
+import { RIBBON } from '@beverly/tokens/season-window';
+import seasonLogo from '../../../../packages/tokens/season/lockup-light.png';
+
 export type ReportFamily = 'financial' | 'transactions' | 'vendors-wallets' | 'audit' | 'disputes' | 'general';
 
 export type ReportPdfInput = {
@@ -45,7 +48,7 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
 
 async function loadBrandLogo(): Promise<PdfJpeg | null> {
     try {
-        const response = await fetch('/brand/beverly-lockup-light.png');
+        const response = await fetch(document.documentElement.dataset.season ? seasonLogo : '/brand/beverly-lockup-light.png');
         if (!response.ok) return null;
         const bitmap = await createImageBitmap(await response.blob());
         const maxWidth = 720;
@@ -107,10 +110,20 @@ class Pdf {
         this.page.push(`q ${width.toFixed(2)} 0 0 ${height.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Logo Do Q`);
         return true;
     }
+    /** Full-width Christmas ribbon, 4pt high, with its bottom edge at `y`. */
+    ribbon(y: number) {
+        let x = 0;
+        for (let i = 0; x < 595; i = (i + 1) % RIBBON.length) {
+            const { color, weight } = RIBBON[i];
+            this.rect(x, y, Math.min(weight, 595 - x), 4, [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+            x += weight;
+        }
+    }
     heading(title: string, kicker: string) {
         this.rect(0, 770, 595, 72, C.panel);
         this.rect(0, 770, 10, 72, C.blue);
         this.rect(10, 770, 4, 72, C.orange);
+        if (document.documentElement.dataset.season) this.ribbon(770);
         this.text(32, 812, kicker.toUpperCase(), 8, C.cyan, true);
         this.text(32, 787, title, 20, C.white, true);
         if (!this.brandLogo(446, 785, 112, 34)) this.text(456, 787, 'BEVERLY', 9, C.white, true);
