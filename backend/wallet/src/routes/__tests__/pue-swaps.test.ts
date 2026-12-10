@@ -15,6 +15,14 @@ const audit = vi.hoisted(() => ({ log: vi.fn(async () => true) }));
 const yunhe = vi.hoisted(() => ({ query: vi.fn() }));
 
 vi.mock('../../services/audit.js', () => ({ logAction: audit.log }));
+vi.mock('../../services/rbac.js', async (importOriginal) => {
+    const rbac = await importOriginal<typeof import('../../services/rbac.js')>();
+    return {
+        ...rbac,
+        // Grants for a role come from the shipped defaults, the same sets migration 20261212100000 seeds.
+        permissionsForRole: async (role: string) => new Set(role === 'super-admin' ? rbac.PERMISSION_CATALOG.map((p) => p.key) : rbac.DEFAULT_ROLE_PERMISSIONS[role] ?? []),
+    };
+});
 vi.mock('../../services/yunhe-gateway.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../services/yunhe-gateway.js')>()), yunheQuery: yunhe.query }));
 vi.mock('../../services/pue-swap-paystack.js', () => ({
     startPaystackPayment: vi.fn(async () => ({ reference: 'pue-swap-x-1', authorizationUrl: 'https://paystack.test/x', amountMinor: 130000, reused: false })),

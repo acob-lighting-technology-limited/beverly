@@ -6,7 +6,7 @@
         <p class="reg-blurb" data-testid="swaps-settings-line">
           <template v-if="store.settings">{{ nairaFromMinor(store.settings.priceMinor) }} per swap · batteries issued at {{ store.settings.minSoc }}% charge or more · held {{ store.settings.reservationMinutes }} minutes</template>
           <template v-else>{{ store.settingsError || 'Loading swap settings…' }}</template>
-          <button v-if="isSuperAdmin && store.settings" type="button" class="swap-link" data-testid="swap-settings-open" @click="openSettings">Change</button>
+          <button v-if="canChangeSettings && store.settings" type="button" class="swap-link" data-testid="swap-settings-open" @click="openSettings">Change</button>
         </p>
       </div>
       <button v-if="canEdit" type="button" class="reg-btn reg-btn--primary" data-testid="swap-new" @click="openNew">New swap</button>
@@ -217,9 +217,8 @@ const store = usePueSwapsStore();
 const registry = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
 
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
-const isSuperAdmin = computed(() => auth.user?.role === "super-admin");
+const canEdit = computed(() => auth.can("pue.swaps.manage"));
+const canChangeSettings = computed(() => auth.can("pue.settings.manage"));
 
 const STATUS_OPTIONS = [["reserved", "Reserved"], ["paid", "Paid"], ["completed", "Completed"], ["cancelled", "Cancelled"], ["expired", "Expired"]];
 const STATUS_TEXT = Object.fromEntries(STATUS_OPTIONS);

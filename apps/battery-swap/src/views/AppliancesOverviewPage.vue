@@ -166,8 +166,7 @@ import { applianceInsights } from "../services/pue-insights.js";
 
 const store = usePueAnalyticsStore();
 const auth = useBatterySwapAuthStore();
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.sales.create"));
 
 const a = computed(() => store.appliances);
 const loading = computed(() => store.appliancesLoading);

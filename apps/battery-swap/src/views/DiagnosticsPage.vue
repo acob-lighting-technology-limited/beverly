@@ -127,8 +127,7 @@ import { useBatterySwapAuthStore } from "../stores/auth";
 
 const live = usePueLiveStore();
 const auth = useBatterySwapAuthStore();
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.battery.operate"));
 
 const search = ref("");
 const toast = ref("");

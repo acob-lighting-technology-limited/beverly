@@ -159,7 +159,7 @@ const DATA_KEY = { transfers: "transfers", inspection: "inspections", minimums: 
 const ops = usePueOperationsStore();
 const registry = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
-const canEdit = computed(() => ["super-admin", "operations-manager", "operations-officer"].includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.stock.manage"));
 
 const tab = ref("transfers");
 const saving = ref(false);

@@ -8,14 +8,44 @@
  */
 import { adminClient } from '../db/supabase.js';
 
+/** Beverly products a permission belongs to. The Roles page splits the matrix by these. */
+export type PermissionProduct = 'crm' | 'wallet' | 'pue' | 'call' | 'developer';
+
+export const PERMISSION_PRODUCTS: { key: PermissionProduct; label: string }[] = [
+    { key: 'crm', label: 'Beverly CRM' },
+    { key: 'wallet', label: 'Beverly Wallet Admin' },
+    { key: 'pue', label: 'Beverly PUE' },
+    { key: 'call', label: 'Beverly Call Centre' },
+    { key: 'developer', label: 'Developer' },
+];
+
 export interface PermissionCatalogEntry {
     key: string;
     label: string;
     group: string;
     risk: 'low' | 'medium' | 'high' | 'critical';
+    products: PermissionProduct[];
 }
 
-export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
+type BaseEntry = Omit<PermissionCatalogEntry, 'products'>;
+
+/**
+ * Wallet permissions are shared by the CRM, Wallet Admin and Beverly Call, which all call the same
+ * admin API. This map says which products each one is meaningful for; anything unlisted is Wallet Admin only.
+ */
+const WALLET_PERMISSION_PRODUCTS: Record<string, PermissionProduct[]> = {
+    'wallet.dashboard.view': ['crm', 'wallet'],
+    'wallet.customers.view': ['crm', 'wallet', 'call'],
+    'wallet.meters.approve': ['crm'],
+    'wallet.vending.monitor': ['crm', 'wallet', 'call'],
+    'wallet.disputes.manage': ['crm', 'call'],
+    'wallet.support.manage': ['call', 'wallet'],
+    'wallet.consumption.view': ['crm'],
+    'wallet.reports.view': ['crm', 'wallet'],
+    'dev.console': ['developer'],
+};
+
+const WALLET_CATALOG: BaseEntry[] = [
     { key: 'wallet.dashboard.view', label: 'View operations dashboard', group: 'Overview', risk: 'low' },
     { key: 'wallet.vendors.review', label: 'Review vendor applications', group: 'Vendors', risk: 'medium' },
     { key: 'wallet.vendors.manage', label: 'Create and manage vendors', group: 'Vendors', risk: 'high' },
@@ -45,6 +75,42 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     { key: 'wallet.consumption.view', label: 'View consumption analytics', group: 'Analytics', risk: 'low' },
 ];
 
+/** Beverly PUE permissions. Enforced per route by services/pue-access.ts and per table by RLS. */
+const PUE_CATALOG: PermissionCatalogEntry[] = ([
+    { key: 'pue.dashboard.view', label: 'View PUE dashboards, revenue and impact', group: 'Overview', risk: 'low' },
+    { key: 'pue.stock.view', label: 'View appliance stock, transfers and inspections', group: 'Stock', risk: 'low' },
+    { key: 'pue.stock.manage', label: 'Add, import, transfer, count and inspect stock', group: 'Stock', risk: 'high' },
+    { key: 'pue.sales.view', label: 'View appliance sales and customers', group: 'Sales', risk: 'medium' },
+    { key: 'pue.sales.create', label: 'Sell appliances and edit sale contacts', group: 'Sales', risk: 'high' },
+    { key: 'pue.payments.record', label: 'Record and collect appliance payments', group: 'Finance', risk: 'critical' },
+    { key: 'pue.finance.review', label: 'Review finance exceptions and reconcile legacy sales', group: 'Finance', risk: 'critical' },
+    { key: 'pue.deployments.view', label: 'View delivery and installation pipeline', group: 'Deployment', risk: 'low' },
+    { key: 'pue.deployments.manage', label: 'Move units through delivery and installation', group: 'Deployment', risk: 'medium' },
+    { key: 'pue.faults.view', label: 'View appliance faults', group: 'After-sales', risk: 'low' },
+    { key: 'pue.faults.manage', label: 'Log, assign and resolve faults', group: 'After-sales', risk: 'medium' },
+    { key: 'pue.recovery.view', label: 'View recovery cases and escalations', group: 'Collections', risk: 'medium' },
+    { key: 'pue.recovery.manage', label: 'Manage recovery cases, escalations, resume and end sales', group: 'Collections', risk: 'critical' },
+    { key: 'pue.swaps.view', label: 'View battery swaps, custody and battery data', group: 'Battery swap', risk: 'low' },
+    { key: 'pue.swaps.manage', label: 'Create, collect payment for and complete swaps', group: 'Battery swap', risk: 'high' },
+    { key: 'pue.battery.operate', label: 'Send commands to physical batteries', group: 'Battery swap', risk: 'critical' },
+    { key: 'pue.registry.view', label: 'View riders, bikes and assignments', group: 'Registry', risk: 'medium' },
+    { key: 'pue.registry.manage', label: 'Create and edit riders, bikes and assignments', group: 'Registry', risk: 'high' },
+    { key: 'pue.settings.manage', label: 'Change PUE payment, swap and escalation settings', group: 'Settings', risk: 'critical' },
+] as BaseEntry[]).map((entry) => ({ ...entry, products: ['pue'] as PermissionProduct[] }));
+
+export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
+    ...WALLET_CATALOG.map((entry) => ({ ...entry, products: WALLET_PERMISSION_PRODUCTS[entry.key] ?? ['wallet'] as PermissionProduct[] })),
+    ...PUE_CATALOG,
+];
+
+export const PUE_VIEW_PERMISSIONS = PUE_CATALOG.map((p) => p.key).filter((key) => key.endsWith('.view'));
+
+/**
+ * Starting grants. The database is the truth at run time; migration 20261212100000 seeds the same sets.
+ * Operations roles could already change PUE data, so they keep that. Settings stay Super Admin only.
+ */
+const PUE_OPERATIONS_PERMISSIONS = PUE_CATALOG.map((p) => p.key).filter((key) => key !== 'pue.settings.manage');
+
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'super-admin': PERMISSION_CATALOG.map((p) => p.key),
     developer: ['dev.console'],
@@ -52,20 +118,24 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
         'wallet.dashboard.view', 'wallet.vendors.review', 'wallet.vending.monitor',
         'wallet.customers.view', 'wallet.meters.approve', 'wallet.kyc.view', 'wallet.kyc.review', 'wallet.disputes.manage', 'wallet.support.manage', 'wallet.announcements.manage', 'wallet.settlement.view', 'wallet.reconciliation.run',
         'wallet.fraud.review', 'wallet.audit.view', 'wallet.consumption.view', 'wallet.reports.view',
+        ...PUE_OPERATIONS_PERMISSIONS,
     ],
     'operations-officer': [
         'wallet.dashboard.view', 'wallet.vending.monitor', 'wallet.customers.view',
         'wallet.meters.approve', 'wallet.disputes.manage', 'wallet.support.manage',
         'wallet.consumption.view', 'wallet.reports.view',
+        ...PUE_OPERATIONS_PERMISSIONS,
     ],
     'finance-checker': [
         'wallet.dashboard.view', 'wallet.funding.view', 'wallet.funding.approve',
         'wallet.customers.view', 'wallet.refunds.manage', 'wallet.settlement.view', 'wallet.reconciliation.run',
         'wallet.audit.view', 'wallet.vat.manage', 'wallet.vendor_transfers.manage', 'wallet.consumption.view', 'wallet.reports.view',
+        ...PUE_VIEW_PERMISSIONS,
     ],
     account: [
         'wallet.dashboard.view', 'wallet.funding.view', 'wallet.customers.view', 'wallet.vending.monitor',
         'wallet.settlement.view', 'wallet.reconciliation.run', 'wallet.consumption.view', 'wallet.reports.view',
+        ...PUE_VIEW_PERMISSIONS,
     ],
 };
 

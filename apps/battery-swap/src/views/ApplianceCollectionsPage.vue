@@ -73,8 +73,8 @@
     <form v-if="days" class="reg-card" data-testid="collections-settings" @submit.prevent="saveDays">
       <h2 class="reg-h">Days at each stage</h2>
       <p class="reg-help">Counted from the end of the sale's grace period.</p>
-      <label v-for="field in DAY_FIELDS" :key="field.key" class="reg-field"><span class="reg-label">{{ field.label }}</span><input v-model.number="days[field.key]" type="number" min="1" max="90" class="reg-input" :disabled="!isSuperAdmin" required :data-testid="`collections-days-${field.key}`" /></label>
-      <button v-if="isSuperAdmin" type="submit" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="collections-days-save">Save days</button>
+      <label v-for="field in DAY_FIELDS" :key="field.key" class="reg-field"><span class="reg-label">{{ field.label }}</span><input v-model.number="days[field.key]" type="number" min="1" max="90" class="reg-input" :disabled="!canSettings" required :data-testid="`collections-days-${field.key}`" /></label>
+      <button v-if="canSettings" type="submit" class="reg-btn reg-btn--primary" :disabled="saving" data-testid="collections-days-save">Save days</button>
     </form>
   </section>
 </template>
@@ -96,7 +96,8 @@ const DAY_FIELDS = [{ key: "reminderDays", label: "Reminder" }, { key: "callDays
 const ops = usePueOperationsStore();
 const auth = useBatterySwapAuthStore();
 const isSuperAdmin = computed(() => auth.user?.role === "super-admin");
-const canEdit = computed(() => ["super-admin", "operations-manager", "operations-officer"].includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.recovery.manage"));
+const canSettings = computed(() => auth.can("pue.settings.manage"));
 const stage = ref("");
 const selected = ref(null);
 const form = reactive({ status: "contacted", promisedOn: "", visitOn: "", assignedTo: "" });

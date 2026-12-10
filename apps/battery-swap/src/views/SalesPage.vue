@@ -125,8 +125,7 @@ import { recordLabel } from "../services/registry-config.js";
 
 const store = usePueRegistryStore();
 const auth = useBatterySwapAuthStore();
-const OPERATOR_ROLES = ["super-admin", "operations-manager", "operations-officer"];
-const canEdit = computed(() => OPERATOR_ROLES.includes(auth.user?.role ?? ""));
+const canEdit = computed(() => auth.can("pue.registry.manage"));
 
 const mode = ref(null);
 const saving = ref(false);

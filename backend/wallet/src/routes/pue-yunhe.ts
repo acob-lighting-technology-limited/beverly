@@ -11,14 +11,11 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { logAction } from '../services/audit.js';
-import { PUE_OPERATOR_ROLES } from '../services/pue-access.js';
+import { requirePuePermission } from '../services/pue-access.js';
 import {
     yunheCommand, yunheQuery, YunheGatewayError,
     YUNHE_QUERY_FUNCS,
 } from '../services/yunhe-gateway.js';
-
-/** Roles allowed to act on physical batteries. Reads need only PUE portal access. */
-export const YUNHE_COMMAND_ROLES: ReadonlySet<string> = PUE_OPERATOR_ROLES;
 
 const querySchema = z.object({
     func: z.enum(YUNHE_QUERY_FUNCS),
@@ -33,6 +30,7 @@ const commandSchema = z.discriminatedUnion('func', [
 
 const route: FastifyPluginAsync = async (fastify) => {
     fastify.addHook('preHandler', fastify.requireStaff());
+    fastify.addHook('preHandler', requirePuePermission());
 
     fastify.post('/yunhe/query', async (req, reply) => {
         const body = querySchema.parse(req.body);
@@ -46,9 +44,6 @@ const route: FastifyPluginAsync = async (fastify) => {
 
     fastify.post('/yunhe/command', async (req, reply) => {
         const actor = req.actor!;
-        if (!YUNHE_COMMAND_ROLES.has(actor.role)) {
-            return reply.code(403).send({ error: 'forbidden', message: 'Your role cannot send commands to batteries.' });
-        }
         const body = commandSchema.parse(req.body);
         const target = { targetType: 'battery', targetId: body.batteryId } as const;
         const intent = { func: body.func, reason: body.reason, ...(body.func === 'bat_control' ? { allowCharge: body.allowCharge, allowDischarge: body.allowDischarge } : {}) };

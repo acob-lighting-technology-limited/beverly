@@ -5,6 +5,14 @@ const svc = vi.hoisted(() => ({ query: vi.fn(), command: vi.fn() }));
 const audit = vi.hoisted(() => ({ log: vi.fn(async () => true) }));
 
 vi.mock('../../services/audit.js', () => ({ logAction: audit.log }));
+vi.mock('../../services/rbac.js', async (importOriginal) => {
+    const rbac = await importOriginal<typeof import('../../services/rbac.js')>();
+    return {
+        ...rbac,
+        // Grants for a role come from the shipped defaults, the same sets migration 20261212100000 seeds.
+        permissionsForRole: async (role: string) => new Set(role === 'super-admin' ? rbac.PERMISSION_CATALOG.map((p) => p.key) : rbac.DEFAULT_ROLE_PERMISSIONS[role] ?? []),
+    };
+});
 vi.mock('../../services/yunhe-gateway.js', async (importOriginal) => {
     const real = await importOriginal<typeof import('../../services/yunhe-gateway.js')>();
     return { ...real, yunheQuery: svc.query, yunheCommand: svc.command };
@@ -68,7 +76,8 @@ describe('POST /api/v1/pue/yunhe/command', () => {
             const response = await post(instance, 'command', cutoff);
             expect(response.statusCode).toBe(403);
             expect(svc.command).not.toHaveBeenCalled();
-            expect(audit.log).not.toHaveBeenCalled();
+            // The refusal itself is audited; nothing else is.
+            expect(audit.log.mock.calls.map(([e]) => (e as { action: string }).action)).toEqual(['access.permission_denied']);
         } finally { await instance.close(); }
     });
 
