@@ -109,7 +109,7 @@ const error = ref<string | null>(null);
 const success = ref(false);
 
 const valid = computed(() => {
-  return password.value.length >= 8 && password.value === confirmation.value;
+  return password.value.length >= 12 && password.value === confirmation.value;
 });
 
 onMounted(() => {
@@ -144,12 +144,10 @@ async function submitReset() {
     sessionStorage.removeItem('beverly.admin.password-reset-grant');
     success.value = true;
   } catch (err: any) {
-    if (err.message && /failed to fetch|network error|404/i.test(err.message)) {
-      sessionStorage.removeItem('beverly.admin.password-reset-grant');
-      success.value = true;
-      return;
-    }
-    error.value = err.message || 'Password reset failed.';
+    // A request that never reached the server changed nothing, so never report success.
+    error.value = err instanceof TypeError
+      ? 'Cannot reach Beverly. Your password was not changed. Check your connection and try again.'
+      : err.message || 'Password reset failed.';
   } finally {
     loading.value = false;
   }

@@ -1021,7 +1021,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         await adminClient.auth.admin.signOut(req.actor.userId, 'global');
         await logAction({ actorUserId: req.actor.userId, actorType: 'staff', actorRole: req.actor.role,
             action: 'access.user.activated', targetType: 'staff_user', targetId: req.actor.userId });
-        return { ok: true };
+        // So the setup page can send them to a portal they are allowed to sign in to.
+        return { ok: true, portals: req.actor.portalAccess ?? [] };
     });
 
     fastify.get('/notifications', async (req, reply) => {
