@@ -193,7 +193,7 @@ const route: FastifyPluginAsync = async (fastify) => {
         const actor = req.actor!;
         const { id } = req.params as { id: string };
         try {
-            const { instalmentIds, channel, email } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24), channel: z.enum(['ussd', 'bank_transfer']).optional(), email: emailAddress.optional() }).parse(req.body);
+            const { instalmentIds, channel, email } = z.object({ instalmentIds: z.array(z.string().uuid()).max(36), channel: z.enum(['ussd', 'bank_transfer']).optional(), email: emailAddress.optional() }).parse(req.body);
             const checkout = await startAppliancePaystack(id, instalmentIds, actor.userId, undefined, channel, email);
             await audit(req, 'pue.appliance_paystack.started', 'pue_appliance_sale', id, { reference: checkout.reference, amountMinor: checkout.amountMinor });
             return reply.code(201).send({ ok: true, checkout });
@@ -252,13 +252,16 @@ const route: FastifyPluginAsync = async (fastify) => {
         return { sale: await getApplianceSale(id) };
     });
 
-    fastify.post('/appliance-sales/:id/receipt-upload', async (req, reply) => {
-        try {
-            const { id } = req.params as { id: string };
-            const body = z.object({ fileName: z.string().min(1).max(180), contentType: z.string().min(3).max(100) }).parse(req.body);
-            return { ok: true, upload: await createReceiptUpload(id, body.fileName, body.contentType) };
-        } catch (error) { return fail(reply, error); }
-    });
+    for (const path of ['/appliance-sales/:id/receipt-upload', '/appliances/units/:id/deposit-receipt-upload']) {
+        fastify.post(path, async (req, reply) => {
+            reply.header('Cache-Control', 'no-store');
+            try {
+                const { id } = req.params as { id: string };
+                const body = z.object({ fileName: z.string().min(1).max(180), contentType: z.string().min(3).max(100) }).parse(req.body);
+                return { ok: true, upload: await createReceiptUpload(id, body.fileName, body.contentType) };
+            } catch (error) { return fail(reply, error); }
+        });
+    }
 
     fastify.get('/appliance-recovery-cases', async (req, reply) => {
         reply.header('Cache-Control', 'no-store');

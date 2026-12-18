@@ -22,7 +22,7 @@ const referenceFor = (saleId: string, attempt: number) => `${PUE_APPLIANCE_REFER
 
 export async function startAppliancePaystack(saleId: string, instalmentIds: string[], actorId: string | null, customerId?: string, channel?: AssistedPaystackChannel, enteredEmail?: string) {
     if (!env.PAYSTACK_PAYMENTS_ENABLED || !env.PAYSTACK_SECRET_KEY) throw new PueApplianceError('online_payments_disabled', 'Online payments are not enabled for this deployment.', 503);
-    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,term_months,total_minor,contact_email,contact_phone,customers(email,phone),pue_appliance_payments(amount_minor)').eq('id', saleId);
+    const query = adminClient.from('pue_appliance_sales').select('id,status,meter_id,sale_type,term_months,total_minor,contact_email,contact_phone,customers(email,phone),pue_appliance_payments(amount_minor)').eq('id', saleId);
     if (customerId) query.eq('customer_id', customerId);
     const { data: sale, error } = await query.maybeSingle();
     if (error) throw mapDbError(error); if (!sale) throw new PueApplianceError('sale_not_found', 'That sale does not exist.', 404);
@@ -34,7 +34,10 @@ export async function startAppliancePaystack(saleId: string, instalmentIds: stri
         if (linkError) throw mapDbError(linkError);
         if (!link) throw new PueApplianceError('sale_not_found', 'No active appliance plan is linked to your meter.', 404);
     }
-    const full = sale.term_months === null;
+    const full = sale.sale_type === 'full';
+    if (!full && sale.term_months === null) {
+        throw new PueApplianceError('unscheduled_payment_plan', 'This sale needs an agreed repayment schedule before checkout.', 409);
+    }
     if ((full && instalmentIds.length) || (!full && !instalmentIds.length)) {
         throw new PueApplianceError('invalid_payment_selection', full ? 'Select the full balance.' : 'Choose unpaid months from this payment plan.', 409);
     }
@@ -108,7 +111,10 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
     const principal = verifiedPrincipalAmount(verified);
     if (principal !== Number(attempt.amount_minor) || !Number.isSafeInteger(verified.amount)
         || verified.amount < principal || verified.currency !== 'NGN') {
-        await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: 'amount_or_currency_mismatch' }).eq('reference', reference);
+        const { error: reviewError } = await adminClient.from('pue_appliance_paystack_attempts')
+            .update({ status: 'needs_review', review_reason: 'amount_or_currency_mismatch' })
+            .eq('reference', reference).neq('status', 'succeeded');
+        if (reviewError) throw reviewError;
         return { status: 'blocked', reason: 'amount_or_currency_mismatch' };
     }
     const { error: rpcError } = !attempt.instalment_ids.length
@@ -116,10 +122,15 @@ export async function applyVerifiedAppliancePaystack(reference: string, verified
         : await adminClient.rpc('pue_record_scheduled_appliance_payment', { p_sale_id: attempt.sale_id, p_instalment_ids: attempt.instalment_ids, p_method: 'paystack', p_reference: reference, p_receipt_path: null, p_note: 'Paystack online payment', p_key: `paystack:${reference}`, p_actor: null });
     if (rpcError) {
         if (rpcError.code !== 'P0002') throw rpcError;
-        await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'needs_review', review_reason: String(rpcError.message) }).eq('reference', reference).neq('status', 'succeeded');
+        const { error: reviewError } = await adminClient.from('pue_appliance_paystack_attempts')
+            .update({ status: 'needs_review', review_reason: String(rpcError.message) })
+            .eq('reference', reference).neq('status', 'succeeded');
+        if (reviewError) throw reviewError;
         return { status: 'blocked', reason: 'repayment_requires_review' };
     }
-    await adminClient.from('pue_appliance_paystack_attempts').update({ status: 'succeeded', review_reason: null }).eq('reference', reference);
+    const { error: settleError } = await adminClient.from('pue_appliance_paystack_attempts')
+        .update({ status: 'succeeded', review_reason: null }).eq('reference', reference);
+    if (settleError) throw settleError;
     await logAction({ actorUserId: 'system', actorType: 'system', action: 'pue.appliance_paystack.paid', targetType: 'pue_appliance_sale', targetId: attempt.sale_id, metadata: { reference, amountMinor: principal } }).catch(() => undefined);
     return { status: 'fulfilled' };
 }

@@ -42,6 +42,10 @@ describe('appliance customer risk', () => {
         const purchases = ['2026-12-01', '2026-11-01', '2026-10-01'].map((created_at) => ({ created_at }));
         expect(assessRisk({ sales: [], purchases, today }).level).toBe('low');
     });
+    it('does not count a backdated deposit as a late repayment', () => {
+        const sales = [{ status: 'active', grace_days: 5, pue_appliance_instalments: [{ id: 'deposit', due_on: '2026-01-01', status: 'paid', paid_at: '2026-12-08T12:00:00Z' }], pue_appliance_payments: [{ reference: 'deposit', pue_appliance_payment_allocations: [{ instalment_id: 'deposit' }] }] }];
+        expect(assessRisk({ sales, purchases: [], today }).level).toBe('unknown');
+    });
     it('flags an overdue month on a live plan', () => {
         const sales = [{ status: 'active', grace_days: 5, pue_appliance_instalments: [{ due_on: '2026-11-20', status: 'scheduled', paid_at: null }] }];
         expect(assessRisk({ sales, purchases: [], today }).level).toBe('medium');

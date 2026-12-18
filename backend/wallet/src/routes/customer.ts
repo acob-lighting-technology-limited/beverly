@@ -477,7 +477,7 @@ const customer: FastifyPluginAsync = async (fastify) => {
     });
     fastify.post('/appliance-payments/:id/checkout', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-        const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).max(24) }).parse(req.body);
+        const { instalmentIds } = z.object({ instalmentIds: z.array(z.string().uuid()).max(36) }).parse(req.body);
         try {
             return await startAppliancePaystack(id, instalmentIds, null, req.actor!.customerId!);
         } catch (error) {
@@ -497,8 +497,8 @@ const customer: FastifyPluginAsync = async (fastify) => {
         if (error) throw error;
         if (!data) return reply.code(404).send({ error: 'sale_not_found' });
         const { payments } = await getApplianceSale(id);
-        return { payments: payments.map(({ id, amount_minor, method, reference, created_at, receiptUrl, pue_appliance_payment_allocations }) =>
-            ({ id, amount_minor, method, reference, created_at, receiptUrl, allocations: pue_appliance_payment_allocations })) };
+        return { payments: payments.map(({ id, amount_minor, method, reference, created_at, paid_on, receipt_path, receiptUrl, pue_appliance_payment_allocations }) =>
+            ({ id, amount_minor, method, reference, created_at, paid_on, hasReceipt: Boolean(receipt_path), receiptUrl, allocations: pue_appliance_payment_allocations })) };
     });
     fastify.post('/appliance-payments/:id/verify', { preHandler: fastify.requireCustomer() }, async (req, reply) => {
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);

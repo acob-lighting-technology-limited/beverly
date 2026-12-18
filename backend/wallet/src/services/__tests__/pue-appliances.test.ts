@@ -1,12 +1,35 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../db/supabase.js', () => ({ adminClient: {} }));
+const mockDb = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), storage: { from: vi.fn() } }));
+vi.mock('../../db/supabase.js', () => ({ adminClient: mockDb }));
 
 import {
-    faultUpdateSchema, mapDbError, paymentSchema, recoveryUpdateSchema, requireIdempotencyKey, scheduledPaymentSchema, sellSchema, withBalance,
+    faultUpdateSchema, getApplianceSale, mapDbError, paymentSchema, recoveryUpdateSchema, requireIdempotencyKey, scheduledPaymentSchema, sellAppliance, sellSchema, withBalance,
 } from '../pue-appliances.js';
 
 const ids = { meterId: 'METER-1', termsVersion: 'pue-sale-v2', applianceId: '11111111-1111-4111-8111-111111111111', customerId: '22222222-2222-4222-8222-222222222222' };
+
+it('opens stored sale and deposit receipts without signing an unrelated attachment', async () => {
+    const saleId = '33333333-3333-4333-8333-333333333333';
+    const receipt = (folder: string, key: string) => ({ idempotency_key: key, amount_minor: 100, created_at: '2026-12-01T12:00:00Z', receipt_path: `${folder}/${key}.pdf` });
+    const deposit = { ...receipt(ids.applianceId, 'deposit'), idempotency_key: `deposit:${saleId}` };
+    const regular = receipt(saleId, 'repayment');
+    const unrelated = receipt(ids.customerId, 'unrelated');
+    const data = { appliance_id: ids.applianceId, customer_id: ids.customerId, total_minor: 500, pue_appliance_payments: [deposit, regular, unrelated] };
+    mockDb.from.mockReturnValue({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data }) }) }) });
+    mockDb.rpc.mockReturnValue({ eq: () => ({ order: async () => ({ data: [] }) }) });
+    const createSignedUrl = vi.fn(async (path: string) => ({ data: { signedUrl: `https://storage.example.test/${path}` } }));
+    mockDb.storage.from.mockReturnValue({ createSignedUrl });
+
+    const sale = await getApplianceSale(saleId);
+    expect(sale.payments.map((payment) => payment.receiptUrl)).toEqual([
+        `https://storage.example.test/${deposit.receipt_path}`,
+        `https://storage.example.test/${regular.receipt_path}`,
+        null,
+    ]);
+    expect(createSignedUrl).toHaveBeenCalledTimes(2);
+    expect(sale.payments[0]).not.toHaveProperty('idempotency_key');
+});
 
 describe('recovery case updates', () => {
     it('requires evidence for a promised payment, scheduled visit, or resolution', () => {
@@ -20,6 +43,11 @@ describe('recovery case updates', () => {
 });
 
 describe('sellSchema', () => {
+    it('rejects a transfer deposit without confirmation or evidence before accessing the database', async () => {
+        const sale = { ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_000, termMonths: 19, depositOn: '2026-01-31', depositMethod: 'transfer' };
+        await expect(sellAppliance(sale, 'staff')).rejects.toMatchObject({ code: 'payment_confirmation_required' });
+        await expect(sellAppliance({ ...sale, depositReceived: true }, 'staff')).rejects.toMatchObject({ code: 'payment_evidence_required' });
+    });
     it('requires the account meter and the current terms version', () => {
         const input = { ...ids, saleType: 'full', totalMinor: 100 };
         expect(sellSchema.safeParse({ ...input, meterId: null }).success).toBe(false);
@@ -27,15 +55,24 @@ describe('sellSchema', () => {
         expect(sellSchema.safeParse({ ...input, termsVersion: 'obsolete' }).success).toBe(false);
     });
     it('takes an instalment sale with a deposit', () => {
-        expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 9_000_000, termMonths: 18, firstDueOn: '2027-01-01' })).toMatchObject({ depositMethod: 'cash', termMonths: 18 });
+        expect(sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 90_000_000, depositMinor: 9_000_000, termMonths: 18, depositOn: '2027-01-01' })).toMatchObject({ depositMethod: 'cash', termMonths: 18 });
     });
     it('requires a supported term and an entered deposit between zero and the price', () => {
-        const plan = { ...ids, saleType: 'instalment', totalMinor: 18_000, termMonths: 18, firstDueOn: '2027-01-01' };
+        const plan = { ...ids, saleType: 'instalment', totalMinor: 18_000, termMonths: 18, depositOn: '2027-01-01' };
         expect(sellSchema.safeParse({ ...plan, depositMinor: 1_000 }).success).toBe(true);
         expect(sellSchema.safeParse({ ...plan, depositMinor: 7_500 }).success).toBe(true);
         expect(sellSchema.safeParse({ ...plan, depositMinor: 0 }).success).toBe(false);
         expect(sellSchema.safeParse({ ...plan, depositMinor: 18_000 }).success).toBe(false);
-        expect(sellSchema.safeParse({ ...plan, depositMinor: 1_800, termMonths: 12 }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...plan, depositMinor: 1_800, termMonths: 38 }).success).toBe(false);
+    });
+    it('supports one to 36 repayments and requires a deposit date', () => {
+        const plan = { ...ids, saleType: 'instalment', totalMinor: 18_000, depositMinor: 1_000, depositOn: '2026-01-31' };
+        expect(sellSchema.safeParse({ ...plan, termMonths: 2 }).success).toBe(true);
+        expect(sellSchema.safeParse({ ...plan, termMonths: 19 }).success).toBe(true);
+        expect(sellSchema.safeParse({ ...plan, termMonths: 37 }).success).toBe(true);
+        expect(sellSchema.safeParse({ ...plan, termMonths: 1 }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...plan, termMonths: 38 }).success).toBe(false);
+        expect(sellSchema.safeParse({ ...plan, termMonths: 19, depositOn: undefined }).success).toBe(false);
     });
     it('refuses a deposit above the price', () => {
         expect(() => sellSchema.parse({ ...ids, saleType: 'instalment', totalMinor: 100, depositMinor: 101 })).toThrow();

@@ -213,8 +213,9 @@ export const pueApi = {
   async syncApplianceCrmPhone(id) {
     return request("POST", `/appliance-sales/${id}/crm-phone-sync`, {});
   },
-  async createReceiptUpload(id, file) {
-    const data = await request("POST", `/appliance-sales/${id}/receipt-upload`, { fileName: file.name, contentType: file.type });
+  async createReceiptUpload(id, file, deposit = false) {
+    const route = deposit ? `/appliances/units/${id}/deposit-receipt-upload` : `/appliance-sales/${id}/receipt-upload`;
+    const data = await request("POST", route, { fileName: file.name, contentType: file.type });
     const response = await fetch(data.upload.signedUrl, { method: "PUT", headers: { "Content-Type": file.type, "x-upsert": "false" }, body: file });
     if (!response.ok) throw new PueApiError("The receipt could not be uploaded.", "receipt_upload_failed", response.status);
     return data.upload.path;

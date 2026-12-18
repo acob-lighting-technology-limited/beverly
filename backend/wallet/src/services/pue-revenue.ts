@@ -10,7 +10,7 @@ import { readAll } from './pue-analytics.js';
 import { namedCustomer } from './pue-appliances.js';
 
 export interface RevenueSale { vat_minor?: number; id: string; status: string; total_minor: number; station_id: string | null; created_at: string; appliance: string; serial: string; customer: string }
-export interface RevenuePayment { id: string; sale_id: string; amount_minor: number; method: string; reference: string | null; receipt_path: string | null; created_at: string }
+export interface RevenuePayment { id: string; sale_id: string; amount_minor: number; method: string; reference: string | null; receipt_path: string | null; created_at: string; paid_on?: string | null }
 export interface RevenueMonth { sale_id: string; due_on: string; amount_minor: number; paid_minor: number; status: string }
 export interface SwapMoney { kind: string; amount_minor: number; created_at: string }
 
@@ -67,7 +67,7 @@ export function buildRevenue(input: { sales: RevenueSale[]; payments: RevenuePay
     let periodVatMinor = 0;
     let unevidencedCount = 0;
     for (const payment of input.payments) {
-        const day = lagosDay(payment.created_at);
+        const day = payment.paid_on ?? lagosDay(payment.created_at);
         if (!inRange(day)) continue;
         const sale = sales.get(payment.sale_id);
         const amount = Number(payment.amount_minor);
@@ -118,7 +118,7 @@ export async function revenueReport(query: unknown, today = lagosDay(new Date().
     type SaleSelect = Omit<RevenueSale, 'appliance' | 'serial' | 'customer'> & { customers: Parameters<typeof namedCustomer>[0]; pue_appliances: { serial_number: string; pue_appliance_types: { name: string } | null } | null };
     const [sales, payments, months, swaps] = await Promise.all([
         readAll<SaleSelect>((a, b) => adminClient.from('pue_appliance_sales').select('id, status, total_minor, vat_minor, station_id, created_at, customers(full_name, name, customer_name), pue_appliances(serial_number, pue_appliance_types(name))').order('id').range(a, b)),
-        readAll<RevenuePayment>((a, b) => adminClient.from('pue_appliance_payments').select('id, sale_id, amount_minor, method, reference, receipt_path, created_at').order('id').range(a, b)),
+        readAll<RevenuePayment>((a, b) => adminClient.from('pue_appliance_payments').select('id, sale_id, amount_minor, method, reference, receipt_path, created_at, paid_on').order('id').range(a, b)),
         readAll<RevenueMonth>((a, b) => adminClient.from('pue_appliance_instalments').select('sale_id, due_on, amount_minor, paid_minor, status').order('id').range(a, b)),
         readAll<SwapMoney>((a, b) => adminClient.from('pue_swap_payments').select('kind, amount_minor, created_at').order('created_at').range(a, b)),
     ]);

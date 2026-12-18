@@ -100,10 +100,11 @@ export function mapDbError(error: { code?: string; message?: string } | null | u
                 sale_not_active: ['That sale is not active.', 409],
                 overpayment: ['That is more than the balance still owed.', 409],
                 idempotency_conflict: ['That request key was already used for a different payment.', 409],
-                invalid_payment_plan: ['Choose a 13, 18 or 24-month plan and a first due date.', 400],
+                invalid_payment_plan: ['Choose 1 to 36 repayment months and a deposit date.', 400],
                 stock_station_mismatch: ['This unit is not stocked at the customer’s station. Move the stock there first.', 409],
                 invalid_deposit: ['Enter a deposit above zero and below the price.', 400],
                 invalid_first_due: ['The month 2 repayment date must be after today.', 400],
+                invalid_deposit_date: ['The deposit date cannot be in the future.', 400],
                 unit_not_transferable: ['Only a unit in stock or faulty at a station can be moved.', 409],
                 unit_has_open_sale: ['This unit has a sale on it, so it stays Sold. Cancel or repossess the sale to release it.', 409],
                 unit_has_no_station: ['Set where this unit is stocked before moving it.', 409],
@@ -255,21 +256,22 @@ export const sellSchema = z.object({
     contactPhone: z.string().trim().max(40).transform(normalizePhone).pipe(z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Enter a Nigerian phone number or include the country code.')).nullable().optional(),
     applianceId: uuid, customerId: uuid, meterId: text(1, 64), termsVersion: z.literal('pue-sale-v2'), saleType: z.enum(['full', 'instalment']),
     totalMinor: money.refine((v) => v > 0, 'The price must be more than zero.'), depositMinor: money.default(0), depositMethod: methodEnum.default('cash'),
-    termMonths: z.union([z.literal(13), z.literal(18), z.literal(24)]).nullable().optional(),
-    firstDueOn: z.iso.date().nullable().optional(), overdueAction: z.enum(['manual', 'notify', 'disconnect']).default('manual'),
+    depositReference: optionalText(80), depositReceiptPath: optionalText(200), depositReceived: z.boolean().optional(),
+    termMonths: z.number().int().min(2).max(37).nullable().optional(),
+    depositOn: z.iso.date().nullable().optional(), overdueAction: z.enum(['manual', 'notify', 'disconnect']).default('manual'),
     graceDays: z.number().int().min(0).max(60).default(5),
 }).strict()
     .refine((v) => v.depositMinor <= v.totalMinor, { message: 'The deposit cannot be more than the price.', path: ['depositMinor'] })
     // A full sale is paid in one go: the whole price, or nothing taken yet.
     .refine((v) => v.saleType === 'instalment' || v.depositMinor === 0 || v.depositMinor === v.totalMinor, { message: 'A full sale takes the whole price, or no deposit.', path: ['depositMinor'] })
-    .refine((v) => v.saleType !== 'instalment' || (v.termMonths && v.firstDueOn), { message: 'Choose a term and first due date.', path: ['termMonths'] })
+    .refine((v) => v.saleType !== 'instalment' || (v.termMonths && v.depositOn), { message: 'Choose a term and deposit date.', path: ['termMonths'] })
     // The deposit is month 1 of the plan, so something must be left for the later months.
     .refine((v) => v.saleType !== 'instalment' || (v.depositMinor > 0 && v.depositMinor < v.totalMinor), { message: 'Enter a deposit above zero and below the price.', path: ['depositMinor'] });
 
-export const paymentSchema = z.object({ amountMinor: money.refine((v) => v > 0, 'The amount must be more than zero.'), method: methodEnum, reference: optionalText(80), receiptPath: optionalText(200), note: optionalText(300) }).strict();
+export const paymentSchema = z.object({ amountMinor: money.refine((v) => v > 0, 'The amount must be more than zero.'), method: methodEnum, reference: optionalText(80), receiptPath: optionalText(200), note: optionalText(300), received: z.boolean().optional() }).strict();
 export const scheduledPaymentSchema = z.object({
-    instalmentIds: z.array(uuid).min(1).max(24), method: methodEnum, reference: optionalText(80),
-    receiptPath: optionalText(500), note: optionalText(300),
+    instalmentIds: z.array(uuid).min(1).max(36), method: methodEnum, reference: optionalText(80),
+    receiptPath: optionalText(500), note: optionalText(300), received: z.boolean().optional(),
 }).strict();
 export const endSaleSchema = z.object({ outcome: z.enum(['repossessed', 'cancelled']), reason: text(3, 200) }).strict();
 export const recoveryCaseSchema = z.object({
@@ -293,14 +295,21 @@ export function requireIdempotencyKey(value: unknown): string {
 
 export async function sellAppliance(body: unknown, actorId: string) {
     const input = sellSchema.parse(body);
+    if (input.depositMinor > 0) {
+        await requireManualPaymentEvidence(input.applianceId, {
+            method: input.depositMethod, received: input.depositReceived,
+            reference: input.depositReference, receiptPath: input.depositReceiptPath,
+        });
+    }
     await requireVatTotal(input.applianceId, input.totalMinor, input.priceBeforeVatMinor);
-    const { data, error } = await adminClient.rpc('pue_register_appliance_sale', {
+    const { data, error } = await adminClient.rpc('pue_register_flexible_appliance_sale', {
         p_appliance_id: input.applianceId, p_customer_id: input.customerId, p_meter_id: input.meterId, p_sale_type: input.saleType,
         p_total_minor: input.totalMinor, p_deposit_minor: input.depositMinor, p_deposit_method: input.depositMethod, p_actor: actorId,
         p_term_months: input.saleType === 'instalment' ? input.termMonths : null,
-        p_first_due_on: input.saleType === 'instalment' ? input.firstDueOn : null,
+        p_deposit_on: input.saleType === 'instalment' ? input.depositOn : null,
         p_overdue_action: input.overdueAction, p_grace_days: input.graceDays,
         p_contact_phone: input.contactPhone ?? null, p_terms_version: input.termsVersion,
+        p_deposit_reference: input.depositReference ?? null, p_deposit_receipt_path: input.depositReceiptPath ?? null,
     });
     if (error) throw mapDbError(error);
     return data;
@@ -346,9 +355,7 @@ export async function recordScheduledPayment(saleId: string, body: unknown, key:
     uuid.parse(saleId);
     const input = scheduledPaymentSchema.parse(body);
     await requireManualPaymentsEnabled();
-    if (input.receiptPath && (input.receiptPath.split('/').length !== 2 || !input.receiptPath.startsWith(saleId + '/'))) {
-        throw new PueApplianceError('invalid_receipt', 'Choose a receipt for this sale.', 400);
-    }
+    await requireManualPaymentEvidence(saleId, input);
     const { data, error } = await adminClient.rpc('pue_record_scheduled_appliance_payment', {
         p_sale_id: saleId, p_instalment_ids: input.instalmentIds, p_method: input.method,
         p_reference: input.reference ?? null, p_receipt_path: input.receiptPath ?? null,
@@ -359,6 +366,25 @@ export async function recordScheduledPayment(saleId: string, body: unknown, key:
 }
 
 const RECEIPT_BUCKET = 'pue-payment-receipts';
+
+async function requireManualPaymentEvidence(recordId: string, input: Pick<z.infer<typeof paymentSchema>, 'method' | 'received' | 'reference' | 'receiptPath'>) {
+    if (input.method !== 'cash') {
+        if (!input.received) throw new PueApplianceError('payment_confirmation_required', 'Confirm that the payment was received.', 400);
+        if (!input.reference && !input.receiptPath) throw new PueApplianceError('payment_evidence_required', 'Enter a payment reference or upload a receipt.', 400);
+    }
+    if (!input.receiptPath) return;
+    const [folder, filename, ...extra] = input.receiptPath.split('/');
+    if (folder !== recordId || !filename || extra.length) {
+        throw new PueApplianceError('invalid_receipt', 'Choose a receipt for this payment.', 400);
+    }
+    const { error } = await adminClient.storage.from(RECEIPT_BUCKET).info(input.receiptPath);
+    if (error) {
+        if ('statusCode' in error && ['404', '400'].includes(String(error.statusCode))) {
+            throw new PueApplianceError('invalid_receipt', 'Upload a receipt for this sale before recording payment.', 400);
+        }
+        throw mapDbError(error);
+    }
+}
 export async function createReceiptUpload(saleId: string, fileName: string, contentType: string) {
     uuid.parse(saleId);
     if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(contentType)) throw new PueApplianceError('invalid_receipt_type', 'Use a JPG, PNG, WebP or PDF receipt.', 400);
@@ -373,9 +399,7 @@ export async function recordAppliancePayment(saleId: string, body: unknown, key:
     uuid.parse(saleId);
     const input = paymentSchema.parse(body);
     await requireManualPaymentsEnabled();
-    if (input.receiptPath && (input.receiptPath.split('/').length !== 2 || !input.receiptPath.startsWith(saleId + '/'))) {
-        throw new PueApplianceError('invalid_receipt', 'Choose a receipt for this sale.', 400);
-    }
+    await requireManualPaymentEvidence(saleId, input);
     const { data, error } = await adminClient.rpc('pue_record_appliance_balance', {
         p_sale_id: saleId, p_amount_minor: input.amountMinor, p_method: input.method,
         p_reference: input.reference ?? null, p_receipt_path: input.receiptPath ?? null,
@@ -456,7 +480,7 @@ export async function listApplianceSales(opts: { limit: number; offset: number; 
 export async function getApplianceSale(id: string) {
     uuid.parse(id);
     const { data, error } = await adminClient.from('pue_appliance_sales')
-        .select('*, customers(id, full_name, name, customer_name, phone, email, status), pue_appliances(serial_number, pue_appliance_types(name, category)), pue_appliance_payments(id, amount_minor, method, reference, receipt_path, note, created_at, pue_appliance_payment_allocations(instalment_id, amount_minor)), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status, paid_at), pue_appliance_recovery_cases(*), pue_appliance_meter_actions(*), pue_appliance_sale_events(id,kind,reason,created_at,notified_at)')
+        .select('*, customers(id, full_name, name, customer_name, phone, email, status), pue_appliances(serial_number, pue_appliance_types(name, category)), pue_appliance_payments(id, amount_minor, method, reference, receipt_path, note, created_at, paid_on, idempotency_key, pue_appliance_payment_allocations(instalment_id, amount_minor)), pue_appliance_instalments(id, instalment_number, due_on, amount_minor, paid_minor, status, paid_at), pue_appliance_recovery_cases(*), pue_appliance_meter_actions(*), pue_appliance_sale_events(id,kind,reason,created_at,notified_at)')
         .eq('id', id).maybeSingle();
     if (error) throw mapDbError(error);
     if (!data) throw new PueApplianceError('not_found', 'Record not found.', 404);
@@ -468,13 +492,19 @@ export async function getApplianceSale(id: string) {
         receipt_path: string | null;
         note: string | null;
         created_at: string;
+        paid_on: string | null;
+        idempotency_key: string;
         pue_appliance_payment_allocations: { instalment_id: string; amount_minor: number }[];
     }
     const row = data as unknown as SaleRow;
     const payments = [...((row.pue_appliance_payments ?? []) as PaymentDetail[])].sort((a, b) => a.created_at.localeCompare(b.created_at));
-    const paymentsWithUrls = await Promise.all(payments.map(async (payment) => {
+    const paymentsWithUrls = await Promise.all(payments.map(async ({ idempotency_key, ...payment }) => {
         const path = payment.receipt_path as string | null;
-        if (!path || path.split('/').length !== 2 || !path.startsWith(id + '/')) return { ...payment, receiptUrl: null };
+        const [folder, filename, ...extra] = path?.split('/') ?? [];
+        const isDeposit = idempotency_key === `deposit:${id}`;
+        if (!path || !filename || extra.length || (folder !== id && !(isDeposit && folder === data.appliance_id))) {
+            return { ...payment, receiptUrl: null };
+        }
         const { data: signed } = await adminClient.storage.from(RECEIPT_BUCKET).createSignedUrl(path, 300);
         return { ...payment, receiptUrl: signed?.signedUrl ?? null };
     }));
