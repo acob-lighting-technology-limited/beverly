@@ -32,6 +32,8 @@ interface Repayment {
     method: string;
     reference: string | null;
     created_at: string;
+    paid_on: string | null;
+    hasReceipt: boolean;
     receiptUrl: string | null;
     allocations: { instalment_id: string; amount_minor: number }[];
 }
@@ -187,9 +189,10 @@ onMounted(() => run(async () => {
             <summary>Month {{ month.instalment_number }} · {{ month.status === 'paid' ? 'Paid' : month.status }} · {{ naira(month.paid_minor) }}</summary>
             <p>Due {{ month.due_on }}</p>
             <p v-for="payment in repayments.filter((item) => item.allocations?.some((allocation) => allocation.instalment_id === month.id))" :key="payment.id">
-              {{ new Date(payment.created_at).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos' }) }} · {{ payment.method }}
+              {{ new Date(payment.paid_on ? `${payment.paid_on}T00:00:00Z` : payment.created_at).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos' }) }} · {{ payment.method }}
               <span v-if="payment.reference"> · {{ payment.reference }}</span>
-              <a v-if="payment.receiptUrl" :href="payment.receiptUrl" target="_blank" rel="noopener noreferrer">View receipt</a>
+              <a v-if="payment.receiptUrl" :href="payment.receiptUrl" target="_blank" rel="noopener noreferrer" :data-testid="`repayment-receipt-${payment.id}`">View receipt</a>
+              <span v-else-if="payment.hasReceipt">Receipt unavailable. Refresh to try again.</span>
             </p>
           </details>
         </li>
@@ -211,7 +214,8 @@ onMounted(() => run(async () => {
             <span>{{ new Date(payment.created_at).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos' }) }} · {{ payment.method }}</span>
             <span v-if="payment.reference">Reference {{ payment.reference }}</span>
             <span v-if="payment.allocations?.length">Months {{ months.filter((month) => payment.allocations.some((entry) => entry.instalment_id === month.id)).map((month) => month.instalment_number).join(', ') }}</span>
-            <a v-if="payment.receiptUrl" :href="payment.receiptUrl" target="_blank" rel="noopener noreferrer">View receipt</a>
+            <a v-if="payment.receiptUrl" :href="payment.receiptUrl" target="_blank" rel="noopener noreferrer" :data-testid="`payment-history-receipt-${payment.id}`">View receipt</a>
+            <span v-else-if="payment.hasReceipt">Receipt unavailable. Refresh to try again.</span>
           </li>
         </ul>
       </section>

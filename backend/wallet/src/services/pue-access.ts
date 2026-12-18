@@ -53,6 +53,7 @@ export const PUE_ROUTE_PERMISSIONS: Readonly<Record<string, Needs>> = {
     'GET /appliance-sales': 'pue.sales.view',
     'GET /appliance-sales/:id': 'pue.sales.view',
     'POST /appliance-sales': 'pue.sales.create',
+    'POST /appliances/units/:id/deposit-receipt-upload': 'pue.sales.create',
     'PATCH /appliance-sales/:id/contact': 'pue.sales.create',
     'POST /appliance-sales/:id/crm-phone-sync': 'pue.sales.create',
     'POST /appliance-sales/:id/payment': 'pue.payments.record',

@@ -99,14 +99,16 @@ export async function managementView(today = lagosDay()) {
 }
 
 // ── Customer risk ───────────────────────────────────────────────────────────────────────────────
-export interface RiskSale { status: string; grace_days: number | null; pue_appliance_instalments: { due_on: string; status: string; paid_at: string | null }[] }
+export interface RiskSale { status: string; grace_days: number | null; pue_appliance_instalments: { id?: string; due_on: string; status: string; paid_at: string | null }[]; pue_appliance_payments?: { reference: string | null; pue_appliance_payment_allocations: { instalment_id: string }[] }[] }
 
 export function assessRisk(input: { sales: RiskSale[]; purchases: { created_at: string }[]; today: string }) {
     const { today } = input;
     let repossessed = 0; let late = 0; let paid = 0; let oldestOverdue = 0;
     for (const sale of input.sales) {
         if (sale.status === 'repossessed') repossessed += 1;
+        const deposits = new Set((sale.pue_appliance_payments ?? []).filter((payment) => payment.reference === 'deposit').flatMap((payment) => payment.pue_appliance_payment_allocations.map((allocation) => allocation.instalment_id)));
         for (const month of sale.pue_appliance_instalments ?? []) {
+            if (month.id && deposits.has(month.id)) continue;
             if (month.status === 'paid' && month.paid_at) {
                 paid += 1;
                 if (daysBetween(month.due_on, lagosDay(Date.parse(month.paid_at))) > (sale.grace_days ?? 0)) late += 1;
@@ -140,7 +142,7 @@ export function assessRisk(input: { sales: RiskSale[]; purchases: { created_at: 
 export async function customerRisk(query: unknown, today = lagosDay()) {
     const { customerId, meterId } = z.object({ customerId: z.string().uuid(), meterId: z.string().trim().min(1).max(64).optional() }).parse(query);
     const sales = await adminClient.from('pue_appliance_sales')
-        .select('status, grace_days, pue_appliance_instalments(due_on, status, paid_at)').eq('customer_id', customerId).limit(200);
+        .select('status, grace_days, pue_appliance_instalments(id, due_on, status, paid_at), pue_appliance_payments(reference, pue_appliance_payment_allocations(instalment_id))').eq('customer_id', customerId).limit(200);
     if (sales.error) throw mapDbError(sales.error);
     let purchaseQuery = adminClient.from('purchase_orders').select('created_at').eq('status', 'delivered')
         .gte('created_at', new Date(Date.parse(today) - 183 * DAY).toISOString()).order('created_at', { ascending: false }).limit(1000);

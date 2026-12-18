@@ -54,3 +54,12 @@ describe('appliance revenue', () => {
         expect(report.period).toEqual({ collectedMinor: 400, vatMinor: 0, swapMinor: 30, unevidencedCount: 1 });
     });
 });
+
+
+describe('backdated deposit revenue', () => {
+    it('reports the selected payment date instead of the recording date', () => {
+        const report = buildRevenue({ sales: [{ id: 's', status: 'active', total_minor: 1000, station_id: 'A', created_at: '2026-12-01T12:00:00Z', appliance: 'Unit', serial: '1', customer: 'Customer' }], payments: [{ id: 'p', sale_id: 's', amount_minor: 100, method: 'cash', reference: 'deposit', receipt_path: null, created_at: '2026-12-01T12:00:00Z', paid_on: '2026-11-15' }], months: [], swaps: [], from: '2026-11-01', to: '2026-11-30', today: '2026-12-01' });
+        expect(report.period.collectedMinor).toBe(100);
+        expect(report.ledger[0].date).toBe('2026-11-15');
+    });
+});
