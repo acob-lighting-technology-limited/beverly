@@ -83,6 +83,8 @@ function vercelResponse(res) {
     });
   });
 
+  // Without this, a local .env lets the OEM registry replace the fake upstream with the real gateway.
+  process.env.OEM_REGISTRY_DISABLED = "true";
   process.env.LIVE_READ_MODE = "live";
   process.env.LIVE_API_PROXY_ENABLED = "true";
   process.env.LIVE_API_BASE_URL = `http://127.0.0.1:${upstream.address().port}`;

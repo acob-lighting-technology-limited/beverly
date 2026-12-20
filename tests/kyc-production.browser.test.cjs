@@ -67,6 +67,7 @@ async function verifyCustomer(browser, base) {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
     if (pathname.endsWith("/me")) return json(route, profile);
+    if (pathname.endsWith("/kyc/policy")) return json(route, { policy: { customer_enabled: true, vendor_enabled: true } });
     if (pathname.endsWith("/kyc/status")) return json(route, {
       ...profile, review: { id: "rejected-review", requested_tier: 1, status: "rejected", reviewer_note: "Upload clearer evidence." }, documents: [],
     });
@@ -124,6 +125,7 @@ async function verifyVendor(browser, base) {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
     if (pathname.endsWith("/me")) return json(route, user);
+    if (pathname.endsWith("/kyc/policy")) return json(route, { policy: { customer_enabled: true, vendor_enabled: true } });
     if (pathname.endsWith("/kyc/status")) {
       if (failStatus) return json(route, { error: "status_unavailable", message: "KYC status failed." }, 503);
       return json(route, {
