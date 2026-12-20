@@ -171,7 +171,7 @@ export async function swapAnalytics(days: number, now = Date.now()) {
 export interface ApplianceUnitRow { id: string; type_id: string; status: string }
 export interface ApplianceTypeRow { id: string; name: string; category: string }
 export interface ApplianceSaleRow { id: string; appliance_id: string; sale_type: 'full' | 'instalment'; total_minor: number; status: string; created_at: string }
-export interface AppliancePaymentRow { sale_id: string; amount_minor: number; method: string; created_at: string }
+export interface AppliancePaymentRow { sale_id: string; amount_minor: number; method: string; created_at: string; paid_on?: string | null }
 export interface ApplianceFaultRow { id: string; appliance_id: string; severity: string; status: string; created_at: string; resolved_at: string | null }
 
 export function buildApplianceAnalytics(input: {
@@ -193,7 +193,8 @@ export function buildApplianceAnalytics(input: {
     let collectedMinor = 0;
     for (const payment of paymentsAll) {
         paidBySale.set(payment.sale_id, (paidBySale.get(payment.sale_id) ?? 0) + payment.amount_minor);
-        const at = toMs(payment.created_at);
+        // A backdated deposit counts on the day it was paid, as revenue already does.
+        const at = toMs(payment.paid_on ? `${payment.paid_on}T12:00:00Z` : payment.created_at);
         if (at === null || at < windowStart) continue;
         collectedMinor += payment.amount_minor;
         const day = daily.get(dayKey(at));
@@ -292,7 +293,7 @@ export async function applianceAnalytics(days: number, now = Date.now()) {
     let truncated = units.truncated || sales.truncated || salesInWindow.truncated || faults.truncated;
     for (let i = 0; i < saleIds.length; i += 150) {
         const chunk = saleIds.slice(i, i + 150);
-        const page = await readAll<AppliancePaymentRow>((a, b) => adminClient.from('pue_appliance_payments').select('sale_id, amount_minor, method, created_at').in('sale_id', chunk).range(a, b));
+        const page = await readAll<AppliancePaymentRow>((a, b) => adminClient.from('pue_appliance_payments').select('sale_id, amount_minor, method, created_at, paid_on').in('sale_id', chunk).range(a, b));
         payments.push(...page.rows);
         truncated = truncated || page.truncated;
     }
