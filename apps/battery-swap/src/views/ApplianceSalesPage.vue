@@ -422,6 +422,7 @@
           </section>
           <div v-show="detailSection === 'Overview'">
           <section class="app-customer-bio" data-testid="asale-customer-bio"><h3 class="live-sub">Customer account</h3><dl><div><dt>Name</dt><dd>{{ detail.customers?.full_name ?? '—' }}</dd></div><div><dt>Phone</dt><dd>{{ detail.customers?.phone || detail.contact_phone || '—' }}</dd></div><div><dt>Email</dt><dd data-testid="asale-email">{{ detail.customers?.email || detail.contact_email || '—' }}</dd></div><div><dt>Station ID</dt><dd>{{ detail.station_id ?? '—' }}</dd></div><div><dt>Meter</dt><dd>{{ detail.meter_id ?? '—' }}</dd></div><div><dt>All account meters</dt><dd>{{ detail.accountMeters?.join(', ') || '—' }}</dd></div><div><dt>Account status</dt><dd>{{ detail.customers?.status ?? '—' }}</dd></div></dl>
+          <CallCustomer :key="detail.id" :name="detail.customers?.full_name ?? ''" :phones="[detail.contact_phone, detail.customers?.phone]" />
           <template v-if="canSell && !detail.customers?.email">
             <button v-if="!emailEdit.open" type="button" class="reg-btn" data-testid="asale-email-edit" @click="editEmail">{{ detail.contact_email ? 'Edit email' : 'Add email' }}</button>
             <div v-else class="reg-field">
@@ -569,6 +570,7 @@ import { usePueRegistryStore } from "../stores/pue-registry-store.js";
 import { useBatterySwapAuthStore } from "../stores/auth";
 import { vDialogFocus } from "../services/dialog-focus.js";
 import SerialScanner from "./SerialScanner.vue";
+import CallCustomer from "./CallCustomer.vue";
 import { formatPueDate, minorFromNaira, nairaFromMinor, pueApi } from "../services/pue-api.js";
 import { recordLabel } from "../services/registry-config.js";
 import { formatVatRate, quoteVat } from "../lib/pue-vat.js";
