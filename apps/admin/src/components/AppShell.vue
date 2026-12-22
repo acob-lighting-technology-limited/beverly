@@ -132,6 +132,7 @@ const standardNavGroups = computed(() => [
             { to: '/disputes', text: 'Disputes', permission: 'wallet.disputes.manage', icon: 'disputes' },
             { to: '/support', text: 'Support Desk', permission: 'wallet.support.manage', icon: 'support' },
             { to: '/announcements', text: 'Announcements', permission: 'wallet.announcements.manage', icon: 'announcements' },
+            { to: '/gifts', text: 'Gift Campaigns', permission: 'gift.campaigns.view', icon: 'announcements' },
             { to: '/refunds', text: 'Refunds', permission: 'wallet.refunds.manage', icon: 'refunds' },
             { to: '/settlement', text: 'Settlement', permission: 'wallet.settlement.view', icon: 'settlement' },
             { to: '/reconciliation', text: 'Reconciliation', permission: 'wallet.reconciliation.run', icon: 'reconciliation' },
