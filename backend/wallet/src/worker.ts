@@ -2,7 +2,9 @@ import { sendApplianceWeeklySummary } from './services/pue-management.js';
 import { refreshApplianceImpact } from './services/pue-impact.js';
 import { deliverApplianceSaleNotices } from './services/pue-appliance-notices.js';
 import { Worker } from 'bullmq';
-import { closeQueues, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
+import { closeQueues, giftDispatchQueue, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
+import { runGiftDispatchTick } from './services/gift-dispatch.js';
+import { deliverQueuedGiftNotices } from './services/gift-notify.js';
 import {
     processRefundExpiry,
     reconcileRemoteSends,
@@ -78,6 +80,24 @@ const notificationWorker = new Worker('notifications', async (job) => {
     concurrency: 5,
 });
 
+const giftWorker = new Worker('gift-dispatch', async () => {
+    const result = await runGiftDispatchTick();
+    const notices = await deliverQueuedGiftNotices();
+    if (result.campaigns > 0 || notices.sms > 0 || notices.email > 0) console.info({ ...result, notices }, 'gift dispatch tick');
+}, {
+    connection: redisConnection,
+    concurrency: 1,
+    lockDuration: 5 * 60_000,
+});
+
+await giftDispatchQueue.add('tick', {}, {
+    jobId: 'schedule:gift-dispatch',
+    repeat: { pattern: '* * * * *' },
+    attempts: 1,
+    removeOnComplete: 20,
+    removeOnFail: 100,
+});
+
 await Promise.all(schedules.map((schedule) => maintenanceQueue.add(schedule.name, {}, {
     jobId: `schedule:${schedule.name}`,
     repeat: { pattern: schedule.pattern },
@@ -92,6 +112,7 @@ function shutdown(signal: string): void {
     void worker.close()
         .then(() => exportWorker.close())
         .then(() => notificationWorker.close())
+        .then(() => giftWorker.close())
         .then(() => closeQueues())
         .then(() => {
             console.info({ signal }, 'wallet worker shutdown complete');

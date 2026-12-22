@@ -79,6 +79,13 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/pue/deployments/:id'),
     post('/api/v1/pue/appliance-transfers'), post('/api/v1/pue/appliance-transfers/:id/close'), post('/api/v1/pue/appliance-stock-levels'),
     post('/api/v1/pue/appliance-stock-counts'), post('/api/v1/pue/appliance-units/:id/inspection'), patch('/api/v1/pue/appliance-summary-settings'),
+    // Holiday gift campaigns. A gift sends real energy to a meter, so every route that can start or restart
+    // dispatch is `money` and is refused while money writes are off. Planning, approval, pause and kill are not.
+    post('/api/v1/gifts/campaigns'), post('/api/v1/gifts/campaigns/:id/dry-run'), post('/api/v1/gifts/campaigns/:id/submit'),
+    post('/api/v1/gifts/campaigns/:id/approve'), post('/api/v1/gifts/campaigns/:id/reject'), post('/api/v1/gifts/campaigns/:id/cancel'),
+    post('/api/v1/gifts/campaigns/:id/pilot/start', { money: true }), post('/api/v1/gifts/campaigns/:id/pilot/retry', { money: true }),
+    post('/api/v1/gifts/campaigns/:id/pilot/release', { money: true }), post('/api/v1/gifts/campaigns/:id/resume', { money: true }),
+    post('/api/v1/gifts/campaigns/:id/pause'), post('/api/v1/gifts/campaigns/:id/kill'),
     // Beverly AI — chat completions, audio transcription (no money writes)
     post('/api/v1/acobot/chat'), post('/api/v1/acobot/transcribe'),
 ];

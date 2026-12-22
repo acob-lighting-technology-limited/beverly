@@ -49,6 +49,8 @@ export const holdsQueue         = queuesEnabled ? new Queue('holds', { connectio
 export const auditQueue         = queuesEnabled ? new Queue('audit', { connection }) : disabledQueue('audit');
 export const maintenanceQueue   = queuesEnabled ? new Queue('maintenance', { connection }) : disabledQueue('maintenance');
 export const exportsQueue       = queuesEnabled ? new Queue('privacy-exports', { connection }) : disabledQueue('privacy-exports');
+// Gift campaign dispatch has its own queue: one tick can wait on the meter system for minutes and must never block maintenance.
+export const giftDispatchQueue  = queuesEnabled ? new Queue('gift-dispatch', { connection }) : disabledQueue('gift-dispatch');
 
 export const notificationsEvents = queuesEnabled
     ? new QueueEvents('notifications', { connection })
@@ -62,6 +64,7 @@ export async function closeQueues() {
         auditQueue.close(),
         maintenanceQueue.close(),
         exportsQueue.close(),
+        giftDispatchQueue.close(),
         notificationsEvents.close(),
     ]);
     await connection.quit();

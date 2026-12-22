@@ -22,6 +22,7 @@ import pueSwapRoutes from './pue-swaps.js';
 import pueApplianceRoutes from './pue-appliances.js';
 import pueAnalyticsRoutes from './pue-analytics.js';
 import pueCollectionsRoutes from './pue-collections.js';
+import giftCampaignRoutes from './gift-campaigns.js';
 
 const routes: FastifyPluginAsync = async (fastify) => {
     await fastify.register(healthRoutes);
@@ -46,6 +47,7 @@ const routes: FastifyPluginAsync = async (fastify) => {
     await fastify.register(pueApplianceRoutes, { prefix: '/api/v1/pue' });
     await fastify.register(pueAnalyticsRoutes, { prefix: '/api/v1/pue' });
     await fastify.register(pueCollectionsRoutes, { prefix: '/api/v1/pue' });
+    await fastify.register(giftCampaignRoutes, { prefix: '/api/v1/gifts' });
 };
 
 export default routes;
