@@ -54,7 +54,7 @@ assert.match(announcementRls, /recipient_type = 'customer'/);
 assert.match(announcementRls, /recipient_type = 'vendor'/);
 
 const worker = read("backend/wallet/src/worker.ts");
-assert.match(worker, /repeat: \{ pattern: schedule\.pattern \}/);
+assert.match(worker, /upsertJobScheduler\([\s\S]*pattern: schedule\.pattern/);
 assert.match(worker, /backoff: \{ type: 'exponential'/);
 
 const health = read("backend/wallet/src/routes/health.ts");
