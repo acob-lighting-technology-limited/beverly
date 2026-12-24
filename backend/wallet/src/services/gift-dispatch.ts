@@ -18,7 +18,7 @@ import { isDirectCreditMeter } from './vending-strategy.js';
 import { energyMinorForKwh, loadTariffPrices, unitsForEnergyMinor, unitsWithinTolerance } from './gift-pricing.js';
 import { giftEvent, systemTransition } from './gift-campaigns.js';
 import { MAX_GIFT_ATTEMPTS, retryDelayMinutes } from './gift-state.js';
-import { queueGiftNotices } from './gift-notify.js';
+import { deliverQueuedGiftNotices, queueGiftNotices } from './gift-notify.js';
 
 const CONCURRENCY = 3;                 // createRemoteSendTask can wait up to ~60s per meter
 const STALE_CLAIM_MINUTES = 10;
@@ -159,7 +159,13 @@ async function openCount(campaignId: string, pilotOnly: boolean): Promise<number
     return count ?? 0;
 }
 
-export async function runGiftDispatchTick(now = new Date()): Promise<{ campaigns: number; processed: number }> {
+export interface GiftTickOptions {
+    /** Epoch ms after which no new send starts. A serverless caller sets this so the function never runs out of time mid-send. */
+    deadlineAt?: number;
+}
+
+export async function runGiftDispatchTick(now = new Date(), options: GiftTickOptions = {}): Promise<{ campaigns: number; processed: number }> {
+    const timeUp = () => options.deadlineAt !== undefined && Date.now() >= options.deadlineAt;
     // The same live-write switch that guards every money route also stops gift dispatch.
     if (!env.MONEY_WRITES_ENABLED) return { campaigns: 0, processed: 0 };
 
@@ -170,6 +176,7 @@ export async function runGiftDispatchTick(now = new Date()): Promise<{ campaigns
     const { data: active } = await adminClient.from('gift_campaigns').select('*').in('status', ['pilot_running', 'running']);
     let processed = 0;
     for (const campaign of (active ?? []) as any[]) {
+        if (timeUp()) break;
         const pilotOnly = campaign.status === 'pilot_running';
         await reconcileInFlight(campaign);
 
@@ -182,13 +189,16 @@ export async function runGiftDispatchTick(now = new Date()): Promise<{ campaigns
             if (error) throw new Error(`claim failed: ${error.message}`);
             const rows = (claimed ?? []) as Recipient[];
             for (let i = 0; i < rows.length; i += CONCURRENCY) {
+                if (timeUp()) {
+                    // Out of time: give back everything not started so the next run picks it up.
+                    await requeueUnsent(rows.slice(i));
+                    break;
+                }
                 const results = await Promise.all(rows.slice(i, i + CONCURRENCY).map((r) => processRecipient(campaign, r)));
                 processed += results.length;
                 if (results.includes('paused')) {
                     // Put the unprocessed remainder of the batch back; nothing was sent for them.
-                    for (const unsent of rows.slice(i + CONCURRENCY)) {
-                        await adminClient.from('gift_campaign_recipients').update({ status: 'queued', attempts: Math.max(unsent.attempts - 1, 0) }).eq('id', unsent.id).eq('status', 'claimed');
-                    }
+                    await requeueUnsent(rows.slice(i + CONCURRENCY));
                     break;
                 }
             }
@@ -200,4 +210,32 @@ export async function runGiftDispatchTick(now = new Date()): Promise<{ campaigns
         }
     }
     return { campaigns: (active ?? []).length, processed };
+}
+
+/** Rows claimed but never started go back to the queue without burning an attempt. */
+async function requeueUnsent(rows: Recipient[]): Promise<void> {
+    for (const unsent of rows) {
+        await adminClient.from('gift_campaign_recipients').update({ status: 'queued', attempts: Math.max(unsent.attempts - 1, 0) }).eq('id', unsent.id).eq('status', 'claimed');
+    }
+}
+
+/**
+ * One cron invocation (production has no always-on worker). A short database lease stops two overlapping
+ * invocations from working on the same meters; the lease expires on its own if a run dies.
+ */
+export const GIFT_CRON_BUDGET_MS = 150_000;
+const GIFT_LEASE_SECONDS = 240;
+
+export async function runGiftDispatchCron(): Promise<{ skipped: boolean; campaigns: number; processed: number }> {
+    if (!env.MONEY_WRITES_ENABLED) return { skipped: false, campaigns: 0, processed: 0 };
+    const { data: holder, error } = await adminClient.rpc('try_acquire_gift_dispatch_lease', { p_seconds: GIFT_LEASE_SECONDS });
+    if (error) throw new Error(`gift lease failed: ${error.message}`);
+    if (!holder) return { skipped: true, campaigns: 0, processed: 0 };
+    try {
+        const result = await runGiftDispatchTick(new Date(), { deadlineAt: Date.now() + GIFT_CRON_BUDGET_MS });
+        await deliverQueuedGiftNotices();
+        return { skipped: false, ...result };
+    } finally {
+        await adminClient.rpc('release_gift_dispatch_lease', { p_holder: holder }).then(() => undefined, () => undefined);
+    }
 }

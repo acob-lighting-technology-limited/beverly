@@ -1078,7 +1078,8 @@ const walletMaintenanceTasks = new Set([
   "appliance-notices",
   "appliance-overdue",
   "appliance-weekly-summary",
-  "appliance-impact"
+  "appliance-impact",
+  "gift-dispatch"
 ]);
 
 async function runWalletMaintenance(task) {
@@ -1115,6 +1116,10 @@ async function runWalletMaintenance(task) {
     case "appliance-notices": {
       const service = await import("../backend/wallet/dist/services/pue-appliance-notices.js");
       return service.deliverApplianceSaleNotices();
+    }
+    case "gift-dispatch": {
+      const service = await import("../backend/wallet/dist/services/gift-dispatch.js");
+      return service.runGiftDispatchCron();
     }
     default: throw new Error("Unknown wallet maintenance task");
   }
