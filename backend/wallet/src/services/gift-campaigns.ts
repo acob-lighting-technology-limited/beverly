@@ -370,6 +370,7 @@ export async function getBoard(campaignId: string, query: BoardQuery = {}) {
     const { data: lastEvent } = await adminClient.from('gift_campaign_events').select('id').eq('campaign_id', campaignId).order('id', { ascending: false }).limit(1).maybeSingle();
 
     return {
+        dispatcher: await dispatcherHealth(),
         campaign: {
             id: campaign.id, name: campaign.name, occasion: campaign.occasion, status: campaign.status, kwhPerMeter: campaign.kwh_per_meter,
             maxTotalKwh: campaign.max_total_kwh, notifyMode: campaign.notify_mode, scheduledAt: campaign.scheduled_at,
@@ -384,6 +385,23 @@ export async function getBoard(campaignId: string, query: BoardQuery = {}) {
         },
         recipients: { items: rows ?? [], total: count ?? 0, limit, offset },
         lastEventId: lastEvent?.id ?? 0,
+    };
+}
+
+/**
+ * Is anything driving dispatch? Production has no always-on worker, so sending depends on a cron job. The board shows this
+ * so a campaign that sits in "queued" explains itself instead of looking healthy. `installed: false` means the cron
+ * migration has not been applied to this database.
+ */
+export async function dispatcherHealth(): Promise<{ installed: boolean; lastRunAt: string | null; lastError: string | null; ageSeconds: number | null }> {
+    const { data, error } = await adminClient.from('gift_dispatch_lease').select('last_run_at, last_error').eq('singleton', true).maybeSingle();
+    if (error) return { installed: false, lastRunAt: null, lastError: null, ageSeconds: null };
+    const lastRunAt = (data?.last_run_at as string | null | undefined) ?? null;
+    return {
+        installed: true,
+        lastRunAt,
+        lastError: (data?.last_error as string | null | undefined) ?? null,
+        ageSeconds: lastRunAt ? Math.max(0, Math.round((Date.now() - new Date(lastRunAt).getTime()) / 1000)) : null,
     };
 }
 

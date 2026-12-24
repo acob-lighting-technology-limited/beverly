@@ -34,6 +34,7 @@ async function main() {
       kwh_per_meter: 5, max_total_kwh: 100, estimated_total_kwh: 15, funding_source: "beverly_marketing", notify_mode: "none", pilot_size: 3, scheduled_at: null,
       dry_run_at: "2026-12-22T10:00:00Z", dry_run_hash: HASH, dry_run_summary: summary, created_by: "maker-1", approved_by: null, created_at: "2026-12-22T09:00:00Z" };
     const calls = [];
+    let dispatcher = { installed: false, lastRunAt: null, lastError: null, ageSeconds: null };
     const recipients = [
       { id: "r1", meter_id: "M1", customer_name: "Ada Test", station_id: "ST-1", status: "delivered", is_pilot: true, attempts: 1, dispatched_at: "2026-12-22T11:00:00Z", delivered_at: "2026-12-22T11:00:20Z", units_kwh: 5, last_error: null, exclusion_reason: null, sms_status: "none", email_status: "none", provider_receipt_ref: "task:1" },
       { id: "r2", meter_id: "M2", customer_name: null, station_id: "ST-1", status: "review", is_pilot: true, attempts: 3, dispatched_at: null, delivered_at: null, units_kwh: null, last_error: "meter_offline: offline", exclusion_reason: null, sms_status: "none", email_status: "none", provider_receipt_ref: null },
@@ -56,7 +57,7 @@ async function main() {
         return json({ ok: true, campaign });
       }
       if (p.endsWith(`/gifts/campaigns/${ID}/board`)) {
-        return json({ ok: true, campaign: { id: ID, name: campaign.name, status: campaign.status },
+        return json({ ok: true, dispatcher, campaign: { id: ID, name: campaign.name, status: campaign.status },
           analytics: { total: 2, counts: { delivered: 1, review: 1 }, byStation: { "ST-1": { delivered: 1, review: 1 } }, kwhDelivered: 5, lastDeliveredAt: "2026-12-22T11:00:20Z", deliveredPercent: 50, perMinute: 1, etaMinutes: 3, failureReasons: { meter_offline: 1 } },
           recipients: { items: recipients, total: 2, limit: 25, offset: 0 }, lastEventId: 4 });
       }
@@ -100,6 +101,23 @@ async function main() {
     assert.match(table, /Name not on file/i);
     assert.match(table, /Meter offline/i);
     assert.equal(await page.getByTestId("gift-action-kill").count(), 1, "stop control is available while live");
+
+    // A live campaign explains itself when nothing is driving dispatch.
+    await page.getByTestId("gift-dispatcher-warning").waitFor();
+    assert.match(await page.getByTestId("gift-dispatcher-warning").innerText(), /migration has not been applied/i);
+    dispatcher = { installed: true, lastRunAt: null, lastError: null, ageSeconds: null };
+    await page.reload({ waitUntil: "networkidle" });
+    assert.match(await page.getByTestId("gift-dispatcher-warning").innerText(), /has not run once yet/i);
+    dispatcher = { installed: true, lastRunAt: "2026-12-22T11:00:00Z", lastError: "gift lease failed: boom", ageSeconds: 20 };
+    await page.reload({ waitUntil: "networkidle" });
+    assert.match(await page.getByTestId("gift-dispatcher-warning").innerText(), /last run failed: gift lease failed: boom/i);
+    dispatcher = { installed: true, lastRunAt: "2026-12-22T11:00:00Z", lastError: null, ageSeconds: 900 };
+    await page.reload({ waitUntil: "networkidle" });
+    assert.match(await page.getByTestId("gift-dispatcher-warning").innerText(), /stalled: the scheduler last ran 15 min ago/i);
+    dispatcher = { installed: true, lastRunAt: "2026-12-22T11:00:00Z", lastError: null, ageSeconds: 20 };
+    await page.reload({ waitUntil: "networkidle" });
+    await page.getByTestId("gift-board").waitFor();
+    assert.equal(await page.getByTestId("gift-dispatcher-warning").count(), 0, "no warning when the scheduler is healthy");
     assert.equal(await page.getByTestId("gift-report").count(), 0, "no report until the run ends");
 
     // The maker cannot approve their own campaign.
