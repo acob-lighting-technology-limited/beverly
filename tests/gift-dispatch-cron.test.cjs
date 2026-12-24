@@ -25,11 +25,18 @@ assert(!sql.includes("function public.invoke_wallet_maintenance"), "does not tou
 // The lease table and functions are locked to the service role.
 assert(sql.includes("alter table public.gift_dispatch_lease force row level security"), "lease table forced RLS");
 assert(sql.includes("revoke all on public.gift_dispatch_lease from anon, authenticated"), "lease table closed to staff");
-for (const fn of ["try_acquire_gift_dispatch_lease(integer)", "release_gift_dispatch_lease(uuid)"]) {
+for (const fn of ["try_acquire_gift_dispatch_lease(integer)", "release_gift_dispatch_lease(uuid, text)"]) {
   assert(sql.includes(`revoke all on function public.${fn} from public, anon, authenticated`), `${fn} revoked`);
   assert(sql.includes(`grant execute on function public.${fn} to service_role`), `${fn} granted to service role only`);
 }
 assert(sql.includes("security definer") && sql.includes("set search_path = ''"), "definer functions pin search_path");
+
+// The lease row doubles as a heartbeat the live board reads, so a dead scheduler is visible.
+assert(sql.includes("last_run_at") && sql.includes("last_error"), "lease row records last run and last error");
+assert(/set leased_until = now\(\) \+ make_interval\(secs => p_seconds\), holder = gen_random_uuid\(\), last_run_at = now\(\)/.test(sql), "acquire stamps the heartbeat");
+assert(dispatch.includes("p_error: failure"), "dispatcher records its failure");
+const board = fs.readFileSync("backend/wallet/src/services/gift-campaigns.ts", "utf8");
+assert(board.includes("dispatcher: await dispatcherHealth()") && board.includes("from('gift_dispatch_lease')"), "board reports dispatcher health");
 
 // The rollback removes everything, including the schedule.
 for (const part of ["cron.unschedule('wallet-gift-dispatch')", "drop function if exists public.invoke_gift_dispatch()", "drop table if exists public.gift_dispatch_lease"]) {

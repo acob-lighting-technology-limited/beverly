@@ -10,6 +10,7 @@
       <div v-if="notice" class="bw-success-banner" role="status" data-testid="gift-notice">{{ notice }}</div>
       <div v-if="actionError" class="bw-error-banner" role="alert" data-testid="gift-action-error">{{ actionError }}</div>
       <div v-if="gifts.boardError" class="bw-error-banner" role="alert">Live updates are failing, retrying: {{ gifts.boardError }}</div>
+      <div v-if="dispatcherWarning" class="bw-error-banner" role="alert" data-testid="gift-dispatcher-warning">{{ dispatcherWarning }}</div>
 
       <header class="gift-head">
         <div>
@@ -148,7 +149,7 @@ import { printPdf } from '../lib/export';
 import { giftErrorMessage, useGiftStore, type DryRunSummary, type GiftReport } from '../stores/gifts';
 import { useStaffAuthStore } from '../stores/auth';
 import {
-  campaignStatusLabel, campaignStatusTone, formatEta, formatKwh, formatWhen, reasonLabel, recipientStatusLabel, recipientStatusTone,
+  campaignStatusLabel, campaignStatusTone, dispatcherMessage, dispatcherState, formatEta, formatKwh, formatWhen, reasonLabel, recipientStatusLabel, recipientStatusTone,
 } from '../lib/gift-format';
 
 type Step = Parameters<ReturnType<typeof useGiftStore>['act']>[1];
@@ -190,6 +191,13 @@ const rebuildNeedsList = computed(() => campaign.value?.audience_source === 'man
 const PRE_DISPATCH = ['draft', 'dry_run_ready', 'pending_approval', 'approved', 'rejected'];
 const showBoard = computed(() => Boolean(campaign.value && (!PRE_DISPATCH.includes(campaign.value.status))));
 const reportReady = computed(() => Boolean(campaign.value && ['completed', 'killed', 'cancelled'].includes(campaign.value.status) && (board.value?.analytics.total ?? 0) > 0));
+// Only worth saying while something is meant to be sending.
+const dispatcherWarning = computed(() => {
+  const status = campaign.value?.status;
+  if (!status || !['pilot_running', 'running'].includes(status)) return '';
+  if ((board.value?.analytics.counts.delivered ?? 0) > 0 && dispatcherState(board.value?.dispatcher) === 'ok') return '';
+  return dispatcherMessage(board.value?.dispatcher);
+});
 const waiting = computed(() => (board.value?.analytics.counts.queued ?? 0) + (board.value?.analytics.counts.claimed ?? 0) + (board.value?.analytics.counts.sending ?? 0));
 const stationKeys = computed(() => Object.keys(board.value?.analytics.byStation ?? {}).filter((s) => s !== 'unknown').sort());
 const refreshedText = computed(() => gifts.boardUpdatedAt ? `${Math.max(0, Math.round((now.value - gifts.boardUpdatedAt) / 1000))} s ago` : 'not yet');

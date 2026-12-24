@@ -6,8 +6,13 @@
 create table if not exists public.gift_dispatch_lease (
   singleton     boolean primary key default true check (singleton),
   leased_until  timestamptz not null default 'epoch',
-  holder        uuid
+  holder        uuid,
+  last_run_at   timestamptz,          -- heartbeat the live board shows, so a dead scheduler is visible
+  last_error    text                  -- what the last run died of, if it did
 );
+-- Safe to run after an earlier version of this migration that lacked the heartbeat columns.
+alter table public.gift_dispatch_lease add column if not exists last_run_at timestamptz;
+alter table public.gift_dispatch_lease add column if not exists last_error text;
 insert into public.gift_dispatch_lease (singleton) values (true) on conflict (singleton) do nothing;
 
 alter table public.gift_dispatch_lease enable row level security;
@@ -28,27 +33,28 @@ begin
     raise exception 'lease must be between 1 and 900 seconds' using errcode = '22023';
   end if;
   update public.gift_dispatch_lease
-     set leased_until = now() + make_interval(secs => p_seconds), holder = gen_random_uuid()
+     set leased_until = now() + make_interval(secs => p_seconds), holder = gen_random_uuid(), last_run_at = now()
    where singleton and leased_until <= now()
   returning holder into v_holder;
   return v_holder;            -- null when another run still holds the lease
 end;
 $$;
 
-create or replace function public.release_gift_dispatch_lease(p_holder uuid)
+drop function if exists public.release_gift_dispatch_lease(uuid);
+create or replace function public.release_gift_dispatch_lease(p_holder uuid, p_error text default null)
 returns void
 language sql
 security definer
 set search_path = ''
 as $$
-  update public.gift_dispatch_lease set leased_until = 'epoch', holder = null
+  update public.gift_dispatch_lease set leased_until = 'epoch', holder = null, last_error = left(p_error, 500)
    where singleton and holder = p_holder;
 $$;
 
 revoke all on function public.try_acquire_gift_dispatch_lease(integer) from public, anon, authenticated;
-revoke all on function public.release_gift_dispatch_lease(uuid) from public, anon, authenticated;
+revoke all on function public.release_gift_dispatch_lease(uuid, text) from public, anon, authenticated;
 grant execute on function public.try_acquire_gift_dispatch_lease(integer) to service_role;
-grant execute on function public.release_gift_dispatch_lease(uuid) to service_role;
+grant execute on function public.release_gift_dispatch_lease(uuid, text) to service_role;
 
 create or replace function public.invoke_gift_dispatch()
 returns bigint

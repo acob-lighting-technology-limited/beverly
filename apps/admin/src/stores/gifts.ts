@@ -31,7 +31,10 @@ export interface BoardRecipient {
     last_error: string | null; exclusion_reason: string | null; sms_status: string; email_status: string; provider_receipt_ref: string | null;
 }
 
+export interface DispatcherHealth { installed: boolean; lastRunAt: string | null; lastError: string | null; ageSeconds: number | null }
+
 export interface Board {
+    dispatcher?: DispatcherHealth;
     campaign: { id: string; name: string; occasion: string; status: string; kwhPerMeter: number | string; maxTotalKwh: number | string | null; notifyMode: string; scheduledAt: string | null; startedAt: string | null; finishedAt: string | null; pilotReleasedAt: string | null };
     analytics: {
         total: number; counts: Record<string, number>; byStation: Record<string, Record<string, number>>; kwhDelivered: number;

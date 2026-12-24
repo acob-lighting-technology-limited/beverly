@@ -50,6 +50,7 @@ assert(/isMaker/.test(views.detail) && /A different person must approve/.test(vi
 assert(/needsReason/.test(views.detail) && /'kill'/.test(views.detail), "stopping needs a reason");
 assert(/pilot\/release/.test(views.detail) && /pilot_review/.test(views.detail), "full run is released only from pilot review");
 assert(/!report\.reconciliation\.balanced/.test(views.detail), "an unbalanced report is flagged");
+assert(views.detail.includes('data-testid="gift-dispatcher-warning"') && /dispatcherMessage/.test(views.detail), "a stalled or missing scheduler is shown on the board");
 
 // The poller never overlaps, backs off, pauses when hidden and stops when nothing can change.
 assert(/generation/.test(store) && /document\.hidden/.test(store) && /MAX_DELAY_MS/.test(store) && /isFinal/.test(store), "board polling guards");
