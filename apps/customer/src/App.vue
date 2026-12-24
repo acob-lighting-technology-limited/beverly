@@ -2,6 +2,7 @@
 import { onMounted, computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import BeverlyLoader from '@beverly/tokens/BeverlyLoader.vue';
+import ChunkLoadNotice from '@beverly/tokens/ChunkLoadNotice.vue';
 import { useAuthStore } from './stores/auth';
 import { useIdleTimeout } from './composables/useIdleTimeout';
 import SessionTimeoutWarning from './components/SessionTimeoutWarning.vue';
@@ -10,6 +11,7 @@ import AcobotWidget from './components/acobot/AcobotWidget.vue';
 
 const auth = useAuthStore();
 const router = useRouter();
+const portalBase = import.meta.env.BASE_URL;
 
 // The initial route (including auth-hydration guards in router/index.ts)
 // resolves asynchronously — router-view renders nothing until then. Gate
@@ -44,5 +46,6 @@ const { warningVisible, secondsLeft, stayActive } = useIdleTimeout({
     @logout="auth.logout(); $router.push({ name: 'login' })"
   />
   <UpdateAvailableToast />
+  <ChunkLoadNotice :base="portalBase" />
   <AcobotWidget v-if="isAuthed" />
 </template>

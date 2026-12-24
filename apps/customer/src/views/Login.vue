@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { CHUNK_REFRESH_MESSAGE, isChunkLoadError } from '@beverly/tokens/chunk-recovery';
 import { api, ApiError } from '../lib/api';
 import { useAuthStore } from '../stores/auth';
 import CustomerAuthShell from '../components/CustomerAuthShell.vue';
@@ -122,6 +123,8 @@ async function submit() {
             } else {
                 error.value = e.message ?? 'Something went wrong. Please try again.';
             }
+        } else if (isChunkLoadError(e)) {
+            error.value = CHUNK_REFRESH_MESSAGE;
         } else {
             error.value = 'Could not connect. Check your internet and try again.';
         }

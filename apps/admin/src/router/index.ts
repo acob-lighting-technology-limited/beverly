@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import { installChunkRecovery } from '@beverly/tokens/chunk-recovery';
 import { useStaffAuthStore } from '../stores/auth';
 
 function portalHistoryBase(configuredBase: string): string {
@@ -82,6 +83,8 @@ export const router = createRouter({
     routes,
     scrollBehavior: () => ({ top: 0 }),
 });
+
+installChunkRecovery(router, { base: import.meta.env.BASE_URL });
 
 router.beforeEach(async (to) => {
     const auth = useStaffAuthStore();

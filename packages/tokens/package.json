@@ -47,6 +47,10 @@
     "password-policy.d.ts",
     "ai-message.js",
     "ai-message.d.ts",
+    "chunk-recovery.js",
+    "chunk-recovery.d.ts",
+    "ChunkLoadNotice.vue",
+    "ChunkLoadNotice.vue.d.ts",
     "PwaUpdateToast.vue",
     "PwaUpdateToast.vue.d.ts",
     "PwaInstallControl.vue",
@@ -146,6 +150,15 @@
       "types": "./vending-vat.d.ts",
       "import": "./vending-vat.js",
       "default": "./vending-vat.js"
+    },
+    "./chunk-recovery": {
+      "types": "./chunk-recovery.d.ts",
+      "import": "./chunk-recovery.js",
+      "default": "./chunk-recovery.js"
+    },
+    "./ChunkLoadNotice.vue": {
+      "types": "./ChunkLoadNotice.vue.d.ts",
+      "import": "./ChunkLoadNotice.vue"
     },
     "./PwaUpdateToast.vue": {
       "types": "./PwaUpdateToast.vue.d.ts",

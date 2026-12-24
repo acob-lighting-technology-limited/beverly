@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import { installChunkRecovery } from '@beverly/tokens/chunk-recovery';
 import { useVendorAuthStore } from '../stores/auth';
 import { api } from '../lib/api';
 
@@ -57,6 +58,8 @@ export const router = createRouter({
     routes,
     scrollBehavior: () => ({ top: 0 }),
 });
+
+installChunkRecovery(router, { base: import.meta.env.BASE_URL });
 
 router.beforeEach(async (to) => {
     const auth = useVendorAuthStore();
