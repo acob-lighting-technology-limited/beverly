@@ -98,9 +98,22 @@ const PUE_CATALOG: PermissionCatalogEntry[] = ([
     { key: 'pue.settings.manage', label: 'Change PUE payment, swap and escalation settings', group: 'Settings', risk: 'critical' },
 ] as BaseEntry[]).map((entry) => ({ ...entry, products: ['pue'] as PermissionProduct[] }));
 
+/**
+ * Holiday gift campaigns. Granted to nobody by default except Super Admin: assign them on the Roles page.
+ * Keep the creator and approver on different roles or people (the approver can never be the creator).
+ */
+const GIFT_CATALOG: PermissionCatalogEntry[] = ([
+    { key: 'gift.campaigns.view', label: 'View gift campaigns and the live dispatch board', group: 'Gift campaigns', risk: 'medium' },
+    { key: 'gift.campaigns.create', label: 'Create gift campaigns, build dry-runs and submit them', group: 'Gift campaigns', risk: 'high' },
+    { key: 'gift.campaigns.approve', label: 'Approve or reject gift campaigns', group: 'Gift campaigns', risk: 'critical' },
+    { key: 'gift.campaigns.dispatch', label: 'Run the pilot, release, pause, resume and kill gift dispatch', group: 'Gift campaigns', risk: 'critical' },
+    { key: 'gift.reports.export', label: 'Download gift reports and vendor lists', group: 'Gift campaigns', risk: 'medium' },
+] as BaseEntry[]).map((entry) => ({ ...entry, products: ['wallet', 'crm'] as PermissionProduct[] }));
+
 export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     ...WALLET_CATALOG.map((entry) => ({ ...entry, products: WALLET_PERMISSION_PRODUCTS[entry.key] ?? ['wallet'] as PermissionProduct[] })),
     ...PUE_CATALOG,
+    ...GIFT_CATALOG,
 ];
 
 export const PUE_VIEW_PERMISSIONS = PUE_CATALOG.map((p) => p.key).filter((key) => key.endsWith('.view'));

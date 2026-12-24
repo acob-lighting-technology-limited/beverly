@@ -2,7 +2,9 @@ import { sendApplianceWeeklySummary } from './services/pue-management.js';
 import { refreshApplianceImpact } from './services/pue-impact.js';
 import { deliverApplianceSaleNotices } from './services/pue-appliance-notices.js';
 import { Worker } from 'bullmq';
-import { closeQueues, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
+import { closeQueues, giftDispatchQueue, maintenanceQueue, queuesEnabled, redisConnection } from './queue/index.js';
+import { runGiftDispatchTick } from './services/gift-dispatch.js';
+import { deliverQueuedGiftNotices } from './services/gift-notify.js';
 import {
     processRefundExpiry,
     reconcileRemoteSends,
@@ -78,6 +80,25 @@ const notificationWorker = new Worker('notifications', async (job) => {
     concurrency: 5,
 });
 
+
+const giftWorker = new Worker('gift-dispatch', async () => {
+    const result = await runGiftDispatchTick();
+    const notices = await deliverQueuedGiftNotices();
+    if (result.campaigns > 0 || notices.sms > 0 || notices.email > 0) console.info({ ...result, notices }, 'gift dispatch tick');
+}, {
+    connection: redisConnection,
+    concurrency: 1,
+    lockDuration: 5 * 60_000,
+});
+
+// Same scheduler API as the maintenance jobs below (BullMQ 6 removed `repeat` on add()).
+await giftDispatchQueue.upsertJobScheduler(
+    'schedule:gift-dispatch',
+    { pattern: '* * * * *' },
+    { name: 'tick', data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 100 } },
+);
+
+
 // BullMQ 6 removed `repeat` on add(); job schedulers replace it and are safe to upsert on every boot.
 await Promise.all(schedules.map((schedule) => maintenanceQueue.upsertJobScheduler(
     `schedule:${schedule.name}`,
@@ -99,6 +120,7 @@ function shutdown(signal: string): void {
     void worker.close()
         .then(() => exportWorker.close())
         .then(() => notificationWorker.close())
+        .then(() => giftWorker.close())
         .then(() => closeQueues())
         .then(() => {
             console.info({ signal }, 'wallet worker shutdown complete');
