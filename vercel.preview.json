@@ -26,6 +26,8 @@
     { "source": "/api/v1/health", "destination": "/api/wallet?__pathname=/health" },
     { "source": "/api/v1/ready", "destination": "/api/wallet?__pathname=/ready" },
     { "source": "/assets/beverly-logo.png", "destination": "/api/wallet?__pathname=/assets/beverly-logo.png" },
+    { "source": "/assets/:file*", "destination": "/api/missing-asset" },
+    { "source": "/:portal(wallet|wallet-admin|wallet-vendor|wallet-customer|pue)/assets/:file*", "destination": "/api/missing-asset" },
     { "source": "/api/v1/admin/:path*", "destination": "/api/wallet?__pathname=/api/v1/admin/:path*" },
     { "source": "/api/v1/public/:path*", "destination": "/api/wallet?__pathname=/api/v1/public/:path*" },
     { "source": "/api/v1/webhook/:path*", "destination": "/api/wallet?__pathname=/api/v1/webhook/:path*" },

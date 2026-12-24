@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { CHUNK_REFRESH_MESSAGE, isChunkLoadError } from '@beverly/tokens/chunk-recovery';
 import { useStaffAuthStore } from '../stores/auth';
 import { api, ApiError } from '../lib/api';
 import { PORTAL_URLS } from '../lib/portals';
@@ -45,6 +46,7 @@ function safeRedirectTarget(raw: unknown, fallback = '/') {
 }
 
 function readableError(err: unknown, fallback: string): string {
+    if (isChunkLoadError(err)) return CHUNK_REFRESH_MESSAGE;
     if (err instanceof ApiError && err.status >= 500) {
         return 'Authentication service is temporarily unavailable. Retry shortly.';
     }

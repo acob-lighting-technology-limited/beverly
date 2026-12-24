@@ -2,6 +2,7 @@
 import { onMounted, computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import BeverlyLoader from '@beverly/tokens/BeverlyLoader.vue';
+import ChunkLoadNotice from '@beverly/tokens/ChunkLoadNotice.vue';
 import { useStaffAuthStore } from './stores/auth';
 import { useIdleTimeout } from './composables/useIdleTimeout';
 import SessionTimeoutWarning from './components/SessionTimeoutWarning.vue';
@@ -9,6 +10,7 @@ import PwaUpdateToast from '@beverly/tokens/PwaUpdateToast.vue';
 
 const auth = useStaffAuthStore();
 const router = useRouter();
+const portalBase = import.meta.env.BASE_URL;
 
 // The initial route (including auth-hydration + permission guards in
 // router/index.ts) resolves asynchronously — router-view renders nothing
@@ -44,4 +46,5 @@ const { warningVisible, secondsLeft, stayActive } = useIdleTimeout({
     @logout="auth.logout(); $router.push({ name: 'login', query: { reason: 'session_timeout' } })"
   />
   <PwaUpdateToast app-name="Wallet Admin" />
+  <ChunkLoadNotice :base="portalBase" />
 </template>

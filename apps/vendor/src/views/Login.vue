@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { CHUNK_REFRESH_MESSAGE, isChunkLoadError } from '@beverly/tokens/chunk-recovery';
 import { useVendorAuthStore } from '../stores/auth';
 import { API_BASE } from '../lib/api';
 import { PORTAL_URLS } from '../lib/portals';
@@ -81,8 +82,8 @@ async function submit() {
         else localStorage.removeItem(REMEMBERED_VENDOR_EMAIL_KEY);
         playLoginVoice();
         await router.push(me.password_reset_required ? { path: '/password-change', query: { redirect: redirectTarget.value } } : redirectTarget.value);
-    } catch {
-        error.value = 'Network error. Please try again.';
+    } catch (err) {
+        error.value = isChunkLoadError(err) ? CHUNK_REFRESH_MESSAGE : 'Network error. Please try again.';
     } finally {
         loading.value = false;
     }
