@@ -78,14 +78,21 @@ const notificationWorker = new Worker('notifications', async (job) => {
     concurrency: 5,
 });
 
-await Promise.all(schedules.map((schedule) => maintenanceQueue.add(schedule.name, {}, {
-    jobId: `schedule:${schedule.name}`,
-    repeat: { pattern: schedule.pattern },
-    attempts: 5,
-    backoff: { type: 'exponential', delay: 30_000 },
-    removeOnComplete: 100,
-    removeOnFail: 500,
-})));
+// BullMQ 6 removed `repeat` on add(); job schedulers replace it and are safe to upsert on every boot.
+await Promise.all(schedules.map((schedule) => maintenanceQueue.upsertJobScheduler(
+    `schedule:${schedule.name}`,
+    { pattern: schedule.pattern },
+    {
+        name: schedule.name,
+        data: {},
+        opts: {
+            attempts: 5,
+            backoff: { type: 'exponential', delay: 30_000 },
+            removeOnComplete: 100,
+            removeOnFail: 500,
+        },
+    },
+)));
 
 function shutdown(signal: string): void {
     console.info({ signal }, 'wallet worker shutdown started');

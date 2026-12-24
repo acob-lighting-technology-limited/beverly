@@ -79,7 +79,7 @@
   "dependencies": {
     "@beverly/tokens": "workspace:*",
     "@sparticuz/chromium-min": "^149.0.0",
-    "axios": "^1.18.1",
+    "axios": "^1.23.0",
     "echarts": "^6.1.0",
     "exceljs": "^4.4.0",
     "leaflet": "^1.9.4",
@@ -103,6 +103,8 @@
   },
   "overrides": {
     "esbuild": "0.28.1",
+    "domutils@<4.1.0": "4.1.2",
+    "axios@<1.21.0": "1.23.0",
     "form-data": "4.0.6",
     "nanoid@<=3.3.16": "3.3.18",
     "postcss@<=8.5.22": "8.5.26",
@@ -124,6 +126,8 @@
     "overrides": {
       "exceljs>unzipper": "0.12.5",
       "semver@>=7.0.0 <7.8.6": "7.8.6",
+      "domutils@<4.1.0": "4.1.2",
+      "axios@<1.21.0": "1.23.0",
       "archiver-utils>glob": "14.0.6",
       "readdir-glob>minimatch": "11.0.10",
       "minimatch@>=11.0.0 <11.0.10": "11.0.10",
