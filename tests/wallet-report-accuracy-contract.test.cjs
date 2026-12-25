@@ -43,7 +43,7 @@ assert.match(page, /if \(siteId\.value\) q\.set\('site_id', siteId\.value\)/);
 
 assert.match(pdf, /Approved refunds by day/);
 assert.match(pdf, /Successful funding by day/);
-assert.match(pdf, /Case outcomes/);
+assert.match(pdf, /Disputes by status/);
 assert.match(pdf, /Actual approved amounts|Approved refunds/);
 
 console.log("wallet report accuracy contract passed");

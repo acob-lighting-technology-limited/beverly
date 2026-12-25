@@ -22,13 +22,7 @@ export interface WalletPrintOptions<T = Record<string, unknown>> {
     rows: T[];
     columns: WalletExportColumn<T>[];
     meta?: WalletExportMeta[];
-    theme?: 'light' | 'dark';
-    logoUrl?: string;
-}
-
-export interface WalletPrintBranding {
-    theme: 'light' | 'dark';
-    logoUrl: string;
+    includeTotals?: boolean;
 }
 
 export declare function sanitizeSpreadsheetValue(value: unknown): string;
@@ -41,6 +35,5 @@ export declare function downloadBlob(blob: Blob, filename: string): void;
 export declare function exportCsv<T>(filenameBase: string, rows: T[], columns: WalletExportColumn<T>[], options?: WalletExportOptions | boolean): void;
 export declare function buildDailyCsvZip<T>(filenameBase: string, rows: T[], columns: WalletExportColumn<T>[], dateValue: (row: T) => string | null | undefined, options?: WalletExportOptions | boolean): Uint8Array;
 export declare function exportCsvByDayZip<T>(filenameBase: string, rows: T[], columns: WalletExportColumn<T>[], dateValue: (row: T) => string | null | undefined, options?: WalletExportOptions | boolean): void;
-export declare function resolveWalletPrintBranding(source?: Document | null): WalletPrintBranding;
-export declare function buildPrintDocument<T>(options: WalletPrintOptions<T>): string;
-export declare function printPdf<T>(options: WalletPrintOptions<T>): void;
+export declare function reportTable<T>(rows: T[], columns: WalletExportColumn<T>[], includeTotals?: boolean): { columns: { header: string; align?: 'right' }[]; rows: string[][]; totals?: string[] };
+export declare function printPdf<T>(options: WalletPrintOptions<T>): Promise<void>;

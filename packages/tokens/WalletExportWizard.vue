@@ -247,7 +247,7 @@ async function run() {
       preparedSelection.value = currentSelection;
       message.value = `${exportRows.length} records ready. Select Download ${daily ? 'ZIP' : 'CSV'}.`;
     } else {
-      printPdf({ title: props.title, subtitle: props.subtitle, rows: exportRows, columns: chosenColumns.value, meta: scopeMeta });
+      await printPdf({ title: props.title, subtitle: props.subtitle, rows: exportRows, columns: chosenColumns.value, meta: scopeMeta, includeTotals: includeTotalsRow.value });
       emit('success', { format: 'pdf', count: exportRows.length, selection: currentSelection });
       close();
     }
@@ -351,7 +351,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeydown); clea
                 <button v-if="formats.includes('csv')" type="button" :class="{ selected: format === 'csv' }" @click="format = 'csv'"><strong>CSV</strong><span>Power BI and spreadsheets</span></button>
                 <button v-if="formats.includes('pdf')" type="button" :class="{ selected: format === 'pdf' }" @click="format = 'pdf'"><strong>PDF</strong><span>Printable Beverly report</span></button>
               </div>
-              <div v-if="format === 'csv'" class="bw-export-totals-option">
+              <div class="bw-export-totals-option">
                 <label class="bw-export-totals-label">
                   <input v-model="includeTotalsRow" type="checkbox" />
                   <span>Include totals row</span>
@@ -362,7 +362,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeydown); clea
                 <div><dt>Scope</dt><dd>{{ scopeSummary }}</dd></div>
                 <div><dt>Fields</dt><dd>{{ chosenColumns.length }} selected</dd></div>
                 <div><dt>Source</dt><dd>{{ resolveRows ? 'Complete filtered dataset' : `${rows.length} loaded records` }}</dd></div>
-                <div v-if="format === 'csv'"><dt>Totals</dt><dd>{{ includeTotalsRow ? 'Included' : 'None' }}</dd></div>
+                <div><dt>Totals</dt><dd>{{ includeTotalsRow ? 'Included' : 'None' }}</dd></div>
               </dl>
             </div>
 

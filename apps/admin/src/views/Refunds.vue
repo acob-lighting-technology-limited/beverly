@@ -419,8 +419,8 @@ function exportCsvRows() {
   ]);
 }
 
-function exportPdfDoc() {
-  printPdf({
+async function exportPdfDoc() {
+  await printPdf({
     title: 'Refunds',
     subtitle: statusFilter.value ? `Status: ${statusLabel(statusFilter.value)}` : 'All refund requests',
     meta: [

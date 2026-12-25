@@ -305,10 +305,10 @@ export default {
     handleKeydown(event) {
       if (event.key === "Escape") this.closeDrawer();
     },
-    exportPremiumPdf() {
+    async exportPremiumPdf() {
       if (!this.reportData) return;
       const dateRange = dateRangeFromPreset(this.activePreset);
-      downloadReportPdf({
+      await downloadReportPdf({
         family: this.selectedType,
         title: this.exportTitle,
         filename: `${this.exportFilename}-${new Date().toISOString().slice(0, 10)}.pdf`,
