@@ -7,7 +7,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { vendorPasswordError } from '@beverly/tokens/password-policy';
-import { announcementAttachmentSchema, dispatchAnnouncementDevicePush, previewAnnouncementEmail, validAnnouncementAttachment } from '../services/announcement-delivery.js';
+import { announcementAttachmentSchema, announcementEmailStyleSchema, dispatchAnnouncementDevicePush, isMissingStyleOrPlacementColumnError, previewAnnouncementEmail, resolveAttachmentPlacement, validAnnouncementAttachment } from '../services/announcement-delivery.js';
 import { env } from '../config/env.js';
 import { abandonWalletIdempotency, assertClientIdempotencyKey, claimWalletIdempotency, completeWalletIdempotency, hashIdempotency } from '../services/idempotency.js';
 import { adminClient } from '../db/supabase.js';
@@ -159,7 +159,7 @@ type AnnouncementReachability = 'account' | 'email';
 function isLegacyAnnouncementSchemaError(error: any): boolean {
     const text = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ');
     return /admin_announcements|admin_announcement_deliveries/i.test(text)
-        && /request_key|delivery_status|email_(recipient|sent|failed|message|status)|attachment_(name|content_type|base64)/i.test(text)
+        && /request_key|delivery_status|email_(recipient|sent|failed|message|status|style)|attachment_(name|content_type|base64|placement)/i.test(text)
         && /column|schema cache|could not find/i.test(text);
 }
 
@@ -4198,7 +4198,7 @@ const route: FastifyPluginAsync = async (fastify) => {
         const offset = query.offset ?? 0;
         let announcementQuery = adminClient
             .from('admin_announcements')
-            .select('id,title,body,audience,station_ids,target_mode,channel,recipient_count,email_recipient_count,email_sent_count,email_failed_count,delivery_status,created_at,attachment_name')
+            .select('id,title,body,audience,station_ids,target_mode,channel,recipient_count,email_recipient_count,email_sent_count,email_failed_count,delivery_status,created_at,attachment_name,attachment_placement,email_style')
             .order('created_at', { ascending: false })
             .range(offset, offset + limit - 1);
         if (query.since) announcementQuery = announcementQuery.gte('created_at', query.since);
@@ -4224,13 +4224,14 @@ const route: FastifyPluginAsync = async (fastify) => {
         if (error) throw error;
         return { announcements: (data ?? []).map(({ attachment_base64, ...row }: any) => row), next_offset: (data?.length ?? 0) === limit ? offset + limit : null };
     });
-    fastify.post('/announcements/preview', async (req) => {
-        const { title, body, name } = z.object({
+    fastify.post('/announcements/preview', { bodyLimit: 3_000_000 }, async (req, reply) => {
+        const parsed = z.object({
             title: z.string().trim().min(3).max(120),
             body: z.string().trim().min(5).max(2000),
-            name: z.string().trim().max(120).default('Recipient'),
+            name: z.string().trim().max(120).default('Recipient'), style: announcementEmailStyleSchema.optional(), attachment: announcementAttachmentSchema.optional(),
         }).parse(req.body ?? {});
-        return previewAnnouncementEmail({ title, body, name });
+        if (parsed.attachment && !validAnnouncementAttachment(parsed.attachment)) return reply.code(400).send({ error: 'invalid_announcement_attachment', message: 'Attach a valid PDF, PNG, or JPEG under 2 MB.' });
+        return previewAnnouncementEmail({ title: parsed.title, body: parsed.body, name: parsed.name, style: parsed.style ?? 'classic', attachment: parsed.attachment ?? null });
     });
 
     fastify.post('/announcements', { bodyLimit: 3_000_000 }, async (req, reply) => {
@@ -4244,7 +4245,7 @@ const route: FastifyPluginAsync = async (fastify) => {
             send_to_all: z.boolean().optional(),
             recipient_keys: z.array(z.string().regex(/^(customer|vendor|staff):[0-9a-f-]{36}$/i)).optional(),
             channels: z.array(z.enum(['in_app', 'email'])).min(1).max(2).default(['in_app', 'email']),
-            attachment: announcementAttachmentSchema.optional(),
+            email_style: announcementEmailStyleSchema.default('classic'), attachment: announcementAttachmentSchema.optional(),
         });
         const body = schema.parse(req.body ?? {});
         if (body.attachment) {
@@ -4310,10 +4311,11 @@ const route: FastifyPluginAsync = async (fastify) => {
                     attachment_name: body.attachment.name,
                     attachment_content_type: body.attachment.mimeType,
                     attachment_base64: body.attachment.base64,
-                } : {}),
+                } : {}), email_style: body.email_style, ...(resolveAttachmentPlacement(body.attachment) ? { attachment_placement: resolveAttachmentPlacement(body.attachment) } : {}),
             })
             .select('*')
             .single();
+        if (isMissingStyleOrPlacementColumnError(annError)) ({ data: announcement, error: annError } = await adminClient.from('admin_announcements').insert({ title: body.title, body: body.body, audience: audienceLabel, station_ids: stationIds, target_mode: body.send_to_all ? 'all' : 'selected', channel: channels.join(','), request_key: requestKey, created_by_staff_id: req.actor!.userId, recipient_count: recipients.length, email_recipient_count: wantsEmail ? emailRecipientCount : 0, delivery_status: wantsEmail && emailRecipientCount > 0 ? 'sending' : 'sent', ...(body.attachment ? { attachment_name: body.attachment.name, attachment_content_type: body.attachment.mimeType, attachment_base64: body.attachment.base64 } : {}) }).select('*').single());
         if (body.attachment && isLegacyAnnouncementSchemaError(annError)) {
             return reply.code(503).send({ error: 'announcement_attachment_unavailable', message: 'Attachment storage is not ready. Try again later.' });
         }
@@ -4393,8 +4395,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         let emailResult: { sent: number; recipients: number; messages: Array<{ email: string; messageId: string }> } = { sent: 0, recipients: 0, messages: [] };
         try {
             if (wantsEmail && emailRecipientCount > 0) {
-                emailResult = await notifyAdminAnnouncement(recipients, { title: body.title, body: body.body,
-                    attachment: body.attachment ? { name: body.attachment.name, mimeType: body.attachment.mimeType, base64: body.attachment.base64 } : null }, requestKey);
+                emailResult = await notifyAdminAnnouncement(recipients, { title: body.title, body: body.body, style: body.email_style,
+                    attachment: body.attachment ? { name: body.attachment.name, mimeType: body.attachment.mimeType, base64: body.attachment.base64, placement: resolveAttachmentPlacement(body.attachment) ?? undefined } : null }, requestKey);
             }
         } catch (emailError: any) {
             const sentCount = Number(emailError?.sentCount ?? 0);
@@ -4533,8 +4535,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         try {
             const result = await notifyAdminAnnouncement(
                 recipients,
-                { title: announcement.title, body: announcement.body,
-                    attachment: announcement.attachment_base64 ? { name: announcement.attachment_name, mimeType: announcement.attachment_content_type, base64: announcement.attachment_base64 } : null },
+                { title: announcement.title, body: announcement.body, style: announcement.email_style ?? 'classic',
+                    attachment: announcement.attachment_base64 ? { name: announcement.attachment_name, mimeType: announcement.attachment_content_type, base64: announcement.attachment_base64, placement: announcement.attachment_placement ?? undefined } : null },
                 `announcement-retry:${id}:${requestKey}`,
             );
             await storeAnnouncementEmailMessages(id, recipients, result.messages);

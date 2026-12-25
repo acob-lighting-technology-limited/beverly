@@ -182,12 +182,12 @@ function main() {
   assert(resendAdapter.includes("EmailBatchError"), "Partial Resend failures must retain sent counts.");
   assert(resendAdapter.includes("idempotencyKey"), "Resend batches must use idempotency keys.");
   assert(emailTemplates.includes('alt="Beverly"'), "Announcement emails must carry the Beverly logo.");
-  assert(emailTemplates.includes('cid:beverly-logo'), "Announcement logos must be embedded for reliable delivery.");
+  assert(emailTemplates.includes('cid:beverly-lockup'), "Announcement logos must embed the full Beverly lockup for reliable delivery.");
   assert(emailTemplates.includes('@media (prefers-color-scheme: dark)'), "Announcement emails must support dark mode.");
   assert(emailTemplates.includes('formatAnnouncementBody'), "Announcement emails must preserve message formatting.");
-  assert(resendAdapter.includes("inlineContentId: 'beverly-logo'"), "Resend must attach the Beverly logo inline.");
+  assert(resendAdapter.includes("inlineContentId: 'beverly-lockup'"), "Resend must attach the full Beverly lockup inline.");
   assert(resendAdapter.includes("batchCompatibleHtml"), "Batch email branding must use a hosted asset.");
-  assert(resendAdapter.includes("attachments: m.attachments"), "Batch requests must carry selected email attachments.");
+  assert(resendAdapter.includes("sendSingleWithRetry") && resendAdapter.includes("c.emails.send"), "Emails with attachments must route through Resend single-send API so attachments are not dropped by batch.send.");
   assert(webhookRoutes.includes("verifyResendSignature"), "Resend webhooks must verify signatures.");
   assert(webhookRoutes.includes("email_message_id"), "Resend webhooks must update tracked deliveries.");
   assert(webhookRoutes.includes("email.suppressed"), "Suppressed email delivery must be tracked.");

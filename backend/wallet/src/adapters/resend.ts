@@ -11,9 +11,17 @@ import { env } from '../config/env.js';
 import { isChristmasPeriod } from '@beverly/tokens/season-window';
 
 let client: Resend | null = null;
-let brandLogo: { file: string; content: Buffer } | null = null;
+const brandAssets = new Map<string, Buffer>();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const asset = (file: string) => path.resolve(here, '..', 'emails', 'assets', file);
+
+function readBrandAsset(file: string): Buffer {
+    const existing = brandAssets.get(file);
+    if (existing) return existing;
+    const loaded = fs.readFileSync(asset(file));
+    brandAssets.set(file, loaded);
+    return loaded;
+}
 
 function getClient(): Resend {
     if (!env.RESEND_API_KEY) {
@@ -23,6 +31,13 @@ function getClient(): Resend {
     return client;
 }
 
+export interface EmailAttachment {
+    filename: string;
+    content: Buffer;
+    contentType: string;
+    inlineContentId?: string;
+}
+
 export interface SendEmailOpts {
     to: string;
     subject: string;
@@ -30,29 +45,44 @@ export interface SendEmailOpts {
     text?: string;
     tag?: string;
     replyTo?: string;
-    attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
+    attachments?: EmailAttachment[];
 }
 
-function inlineBrandAttachments(html: string) {
-    if (!html.includes('cid:beverly-logo')) return undefined;
-    const christmas = isChristmasPeriod(new Date(), process.env.SEASONAL_THEME);
-    const file = christmas ? 'beverly-logo-christmas.png' : 'beverly-logo.png';
-    if (brandLogo?.file !== file) brandLogo = { file, content: fs.readFileSync(asset(file)) };
-    return [{
-        filename: 'beverly-logo.png',
-        content: brandLogo.content,
-        contentType: 'image/png',
-        inlineContentId: 'beverly-logo',
-    }];
+function inlineBrandAttachments(html: string): EmailAttachment[] | undefined {
+    const items: EmailAttachment[] = [];
+    if (html.includes('cid:beverly-lockup')) {
+        items.push({
+            filename: 'beverly-lockup.png',
+            content: readBrandAsset('beverly-lockup.png'),
+            contentType: 'image/png',
+            inlineContentId: 'beverly-lockup',
+        });
+    }
+    if (html.includes('cid:beverly-logo')) {
+        const christmas = isChristmasPeriod(new Date(), process.env.SEASONAL_THEME);
+        const file = christmas ? 'beverly-logo-christmas.png' : 'beverly-logo.png';
+        items.push({
+            filename: 'beverly-logo.png',
+            content: readBrandAsset(file),
+            contentType: 'image/png',
+            inlineContentId: 'beverly-logo',
+        });
+    }
+    return items.length ? items : undefined;
 }
 
 export function batchCompatibleHtml(html: string): string {
-    if (!html.includes('cid:beverly-logo')) return html;
+    const hasLockup = html.includes('cid:beverly-lockup');
+    const hasLogo = html.includes('cid:beverly-logo');
+    if (!hasLockup && !hasLogo) return html;
     const assetBaseUrl = env.EMAIL_ASSET_BASE_URL?.trim().replace(/\/+$/, '');
     if (!assetBaseUrl) {
         throw new Error('EMAIL_ASSET_BASE_URL not configured for batch email branding');
     }
-    return html.replaceAll('cid:beverly-logo', `${assetBaseUrl}/assets/beverly-logo.png`);
+    let out = html;
+    if (hasLockup) out = out.replaceAll('cid:beverly-lockup', `${assetBaseUrl}/assets/beverly-lockup.png`);
+    if (hasLogo) out = out.replaceAll('cid:beverly-logo', `${assetBaseUrl}/assets/beverly-logo.png`);
+    return out;
 }
 
 export interface EmailResult {
@@ -95,11 +125,71 @@ export async function sendEmail(opts: SendEmailOpts): Promise<EmailResult> {
     return { messageId: data?.id ?? '' };
 }
 
+function isRateLimitError(error: { name?: string; message?: string } | null | undefined): boolean {
+    if (!error) return false;
+    return error.name === 'rate_limit_exceeded' || /rate.?limit|too many requests|429/i.test(error.message ?? '');
+}
+
+async function sendSingleWithRetry(
+    c: Resend,
+    m: SendEmailOpts,
+    idempotencyKey?: string,
+): Promise<EmailResult> {
+    const brandAttachments = inlineBrandAttachments(m.html) ?? [];
+    const combinedAttachments = [...brandAttachments, ...(m.attachments ?? [])];
+    const payload = {
+        from: env.RESEND_FROM,
+        to: m.to,
+        subject: m.subject,
+        html: m.html,
+        text: m.text,
+        replyTo: m.replyTo,
+        attachments: combinedAttachments.length ? combinedAttachments : undefined,
+        tags: m.tag ? [{ name: 'category', value: sanitizeTag(m.tag) }] : undefined,
+    };
+    const options = idempotencyKey ? { idempotencyKey } : undefined;
+    const delays = [600, 1200];
+    for (let attempt = 0; ; attempt++) {
+        const { data, error } = await c.emails.send(payload, options);
+        if (!error) return { messageId: data?.id ?? '' };
+        if (attempt < delays.length && isRateLimitError(error)) {
+            await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+            continue;
+        }
+        throw new Error(error.message);
+    }
+}
+
 export async function sendBatch(messages: SendEmailOpts[], idempotencyKey?: string): Promise<EmailResult[]> {
     if (!messages.length) return [];
     const c = getClient();
     const results: EmailResult[] = [];
-    const chunkSize = messages.some((message) => message.attachments?.length) ? 5 : 100;
+
+    // Resend's /emails/batch endpoint does not support attachments (silently drops them).
+    // Route any send containing attachments through /emails one-by-one with per-recipient
+    // idempotency keys and partial-failure reporting.
+    if (messages.some((message) => message.attachments?.length)) {
+        for (let i = 0; i < messages.length; i++) {
+            try {
+                const result = await sendSingleWithRetry(
+                    c,
+                    messages[i],
+                    idempotencyKey ? `${idempotencyKey}:${i}` : undefined,
+                );
+                results.push(result);
+            } catch (err: any) {
+                throw new EmailBatchError(
+                    err?.message ?? 'Email delivery failed',
+                    results.length,
+                    messages.length - results.length,
+                    results.map((result, index) => ({ email: messages[index].to, messageId: result.messageId })),
+                );
+            }
+        }
+        return results;
+    }
+
+    const chunkSize = 100;
     for (let i = 0; i < messages.length; i += chunkSize) {
         const chunk = messages.slice(i, i + chunkSize);
         const { data, error } = await c.batch.send(chunk.map((m) => ({
@@ -109,7 +199,6 @@ export async function sendBatch(messages: SendEmailOpts[], idempotencyKey?: stri
             html: batchCompatibleHtml(m.html),
             text: m.text,
             replyTo: m.replyTo,
-            attachments: m.attachments,
             tags: m.tag ? [{ name: 'category', value: sanitizeTag(m.tag) }] : undefined,
         })), idempotencyKey ? { idempotencyKey: `${idempotencyKey}:${i / chunkSize}` } : undefined);
         if (error) {

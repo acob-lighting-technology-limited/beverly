@@ -2,19 +2,76 @@ import { describe, expect, it } from 'vitest';
 import { adminAnnouncementEmail, staffInvitationEmail } from '../templates.js';
 
 describe('admin announcement email', () => {
-    it('embeds a reliable Beverly logo with dark-mode support', () => {
+    it('embeds the full Beverly lockup logo with dark-mode support', () => {
         const email = adminAnnouncementEmail({
             name: 'Beverly User',
             title: 'Service update',
             body: 'Everything is ready.',
         });
 
-        expect(email.html).toContain('src="cid:beverly-logo"');
+        expect(email.html).toContain('src="cid:beverly-lockup"');
         expect(email.html).toContain('name="color-scheme" content="light dark"');
         expect(email.html).toContain('@media (prefers-color-scheme: dark)');
         expect(email.html).toContain('class="beverly-logo-shell"');
         expect(email.html).toContain('background:#ffffff;border-radius:12px;');
-        expect(email.html).toContain('width="52" height="52" alt="Beverly"');
+        expect(email.html).toContain('width="125" height="44" alt="Beverly"');
+    });
+
+    it('supports all four announcement email styles', () => {
+        const celebration = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Merry Christmas',
+            body: 'Warm wishes.',
+            style: 'celebration',
+        });
+        expect(celebration.html).toContain('beverly-celebration-head');
+        expect(celebration.html).toContain('Special Message');
+
+        const editorial = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Year in Review',
+            body: 'Thank you.',
+            style: 'editorial',
+        });
+        expect(editorial.html).toContain('#FAF7F2');
+        expect(editorial.html).toContain('Georgia');
+
+        const bulletin = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Scheduled Maintenance',
+            body: 'Brief window tonight.',
+            style: 'bulletin',
+        });
+        expect(bulletin.html).toContain('beverly-bulletin-head');
+        expect(bulletin.html).toContain('Official Notice');
+    });
+
+    it('places inline images at top or bottom and rejects unsafe image URLs', () => {
+        const top = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Holiday Banner',
+            body: 'Happy holidays!',
+            inlineImage: { src: 'cid:announcement-attachment', alt: 'Christmas Banner', placement: 'top' },
+        });
+        expect(top.html.indexOf('cid:announcement-attachment')).toBeGreaterThan(-1);
+        expect(top.html.indexOf('cid:announcement-attachment')).toBeLessThan(top.html.indexOf('Hi Ada,'));
+
+        const bottom = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Holiday Banner',
+            body: 'Happy holidays!',
+            inlineImage: { src: 'cid:announcement-attachment', alt: 'Christmas Banner', placement: 'bottom' },
+        });
+        expect(bottom.html.indexOf('cid:announcement-attachment')).toBeGreaterThan(bottom.html.indexOf('Happy holidays!'));
+        expect(bottom.html.indexOf('cid:announcement-attachment')).toBeLessThan(bottom.html.indexOf('The Beverly Team'));
+
+        const unsafe = adminAnnouncementEmail({
+            name: 'Ada',
+            title: 'Test',
+            body: 'Hello.',
+            inlineImage: { src: 'https://evil.example/track.png', alt: 'Bad', placement: 'top' },
+        });
+        expect(unsafe.html).not.toContain('evil.example');
     });
 
     it('preserves paragraphs and formats numbered instructions', () => {
@@ -64,7 +121,7 @@ describe('staff invitation email', () => {
             setupUrl: 'https://example.com/setup-account',
         });
 
-        expect(email.html).toContain('src="cid:beverly-logo"');
+        expect(email.html).toContain('src="cid:beverly-lockup"');
         expect(email.html).toContain('https://example.com/setup-account');
         expect(email.html).toContain('Set up account');
         expect(email.html).toContain('ada@acoblighting.com');

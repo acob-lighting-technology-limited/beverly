@@ -16,7 +16,7 @@ vi.mock('../../adapters/resend.js', () => ({
     sendBatch: mocks.sendBatch,
 }));
 
-import { notifyStaffInvitation, staffInvitationReadiness } from '../admin-notifications.js';
+import { notifyAdminAnnouncement, notifyStaffInvitation, staffInvitationReadiness } from '../admin-notifications.js';
 
 describe('staff invitation delivery', () => {
     beforeEach(() => {
@@ -59,5 +59,62 @@ describe('staff invitation delivery', () => {
             stationScope: 'TUNGA',
             idempotencyKey: 'staff-invite-user-2',
         })).resolves.toEqual({ status: 'not_sent', reason: 'provider_error' });
+    });
+});
+
+describe('admin announcement delivery with styles and attachments', () => {
+    const pngBase64 = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+    const pdfBase64 = Buffer.from('%PDF-1.4\n%test', 'utf8').toString('base64');
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.isFlagEnabled.mockResolvedValue(true);
+        mocks.isResendConfigured.mockReturnValue(true);
+        mocks.sendBatch.mockResolvedValue([{ messageId: 'ann-1' }]);
+    });
+
+    it('embeds inline PNG attachment at top with chosen style', async () => {
+        await notifyAdminAnnouncement(
+            [{ email: 'ada@example.com', name: 'Ada' }],
+            {
+                title: 'Merry Christmas!',
+                body: 'Warm wishes to you.',
+                style: 'celebration',
+                attachment: { name: 'banner.png', mimeType: 'image/png', base64: pngBase64, placement: 'top' },
+            },
+            'ann-key-1',
+        );
+
+        expect(mocks.sendBatch).toHaveBeenCalledWith([
+            expect.objectContaining({
+                to: 'ada@example.com',
+                html: expect.stringContaining('cid:announcement-attachment'),
+                attachments: [
+                    expect.objectContaining({
+                        filename: 'banner.png',
+                        contentType: 'image/png',
+                        inlineContentId: 'announcement-attachment',
+                    }),
+                ],
+            }),
+        ], 'ann-key-1');
+    });
+
+    it('sends PDF attachments as downloadable files without inline CID', async () => {
+        await notifyAdminAnnouncement(
+            [{ email: 'ada@example.com', name: 'Ada' }],
+            {
+                title: 'Tariff Notice',
+                body: 'See attached PDF.',
+                style: 'bulletin',
+                attachment: { name: 'notice.pdf', mimeType: 'application/pdf', base64: pdfBase64, placement: 'top' },
+            },
+            'ann-key-2',
+        );
+
+        const [messages] = mocks.sendBatch.mock.calls[0];
+        expect(messages[0].html).not.toContain('cid:announcement-attachment');
+        expect(messages[0].attachments[0]).not.toHaveProperty('inlineContentId');
+        expect(messages[0].attachments[0]).toMatchObject({ filename: 'notice.pdf', contentType: 'application/pdf' });
     });
 });
