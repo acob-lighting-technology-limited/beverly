@@ -1,6 +1,6 @@
 /**
  * Gift campaign report data. The server produces the facts (summary, per-station table, every recipient, a
- * reconciliation block, CSV); the admin app lays them out in the branded Excel/PDF, so the numbers on the
+ * reconciliation block); the admin app lays them out in the branded Excel/PDF, so the numbers on the
  * branded report can never differ from the numbers on the live board.
  *
  * Reconciliation rule: queued + sending + delivered + failed + review + excluded must equal recipients saved.
@@ -17,18 +17,6 @@ export interface GiftReportRecipient {
     attempts: number; note: string | null; sms: string; email: string;
 }
 
-/** Spreadsheet formula-injection guard: a cell starting with = + - @ tab or CR is neutralised. */
-export function csvCell(value: unknown): string {
-    let text = value == null ? '' : String(value);
-    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-export function toCsv(rows: GiftReportRecipient[]): string {
-    const header = ['Meter', 'Customer', 'Station', 'Status', 'Pilot', 'Dispatched at', 'Delivered at', 'kWh delivered', 'Provider receipt', 'Attempts', 'Note', 'SMS', 'Email'];
-    const lines = rows.map((r) => [r.meterId, r.customerName ?? 'Name unknown', r.stationId ?? '', r.status, r.pilot ? 'yes' : '', r.dispatchedAt ?? '', r.deliveredAt ?? '', r.kwh ?? '', r.receipt ?? '', r.attempts, r.note ?? '', r.sms, r.email].map(csvCell).join(','));
-    return `${[header.map(csvCell).join(','), ...lines].join('\r\n')}\r\n`;
-}
 
 export async function buildGiftReport(campaignId: string) {
     const campaign = await getCampaign(campaignId);

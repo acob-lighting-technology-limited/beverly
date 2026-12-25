@@ -116,7 +116,7 @@
         <p v-if="report && !report.reconciliation.balanced" class="bw-error-banner" role="alert">The report does not balance: the status counts do not match the saved recipients. Do not circulate it.</p>
         <div class="gift-actions">
           <button class="bw-btn bw-btn-primary bw-btn-sm" type="button" :disabled="reportLoading" data-testid="gift-report-pdf" @click="downloadPdf">Branded report (PDF)</button>
-          <button class="bw-btn bw-btn-sm" type="button" data-testid="gift-report-csv" @click="run(() => gifts.downloadReportCsv(campaign!.id))">All meters (CSV, opens in Excel)</button>
+          <button class="bw-btn bw-btn-sm" type="button" data-testid="gift-report-xlsx" @click="run(() => gifts.downloadReportXlsx(campaign!.id))">All meters (Excel)</button>
         </div>
         <div v-if="stationKeys.length" class="gift-actions">
           <label class="bw-label" for="gift-vendor-station">Vendor list for</label>
@@ -127,8 +127,21 @@
           <button class="bw-btn bw-btn-sm" type="button" :disabled="!vendorStation" data-testid="gift-vendor-download" @click="run(() => gifts.downloadVendorList(campaign!.id, vendorStation))">Download</button>
         </div>
         <p class="gift-sub">The vendor list names the meters that received a gift so vendors can tell their customers.</p>
+        <div v-if="can('gift.campaigns.dispatch')" class="gift-actions">
+          <button class="bw-btn bw-btn-sm" type="button" :disabled="emailBusy" data-testid="gift-vendor-email" @click="previewEmail">Email lists to vendors</button>
+        </div>
       </section>
     </template>
+
+    <ConfirmDialog :open="Boolean(emailPlan)" title="Email gifted meters to vendors?" :description="emailSummary" :confirm-label="`Send ${pendingVendors.length} email${pendingVendors.length === 1 ? '' : 's'}`"
+      tone="brand" :loading="emailBusy" :disable-confirm="!pendingVendors.length"
+      @update:open="(o: boolean) => { if (!o) emailPlan = null; }" @confirm="sendEmails">
+      <ul class="bw-text-sm" data-testid="gift-vendor-email-list">
+        <li v-for="v in emailPlan?.vendors ?? []" :key="v.vendorId">{{ v.vendorName }} ({{ v.email }}): {{ v.meters }} meter(s) at {{ v.stations.join(', ') }}<span v-if="v.alreadySent"> · already sent</span></li>
+      </ul>
+      <p v-for="s in emailPlan?.stationsWithoutVendor ?? []" :key="s.stationId" class="bw-text-sm">No vendor with an email serves {{ s.stationId }}: {{ s.meters }} meter(s) will not be sent.</p>
+      <p v-if="emailPlan?.vendorsWithoutEmail.length" class="bw-text-sm">No email on file: {{ emailPlan.vendorsWithoutEmail.join(', ') }}.</p>
+    </ConfirmDialog>
 
     <ConfirmDialog :open="Boolean(confirm)" :title="confirm?.title ?? ''" :description="confirm?.description ?? ''" :confirm-label="confirm?.label ?? 'Confirm'"
       :tone="confirm?.tone ?? 'brand'" :loading="gifts.busy" :disable-confirm="confirm?.needsReason ? !reason.trim() : false"
@@ -148,8 +161,8 @@ import AppShell from '../components/AppShell.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import WalletTablePagination from '@beverly/tokens/WalletTablePagination.vue';
 import { naira } from '../lib/api';
-import { printPdf } from '../lib/export';
-import { giftErrorMessage, useGiftStore, type DryRunSummary, type GiftReport } from '../stores/gifts';
+import { openPrintWindow, printPdf } from '../lib/export';
+import { giftErrorMessage, useGiftStore, type DryRunSummary, type GiftReport, type VendorEmailPlan } from '../stores/gifts';
 import { useStaffAuthStore } from '../stores/auth';
 import {
   campaignStatusLabel, campaignStatusTone, dispatcherMessage, dispatcherState, formatEta, formatKwh, formatWhen, reasonLabel, recipientStatusLabel, recipientStatusTone,
@@ -178,6 +191,28 @@ const pageSize = ref(25);
 const report = ref<GiftReport | null>(null);
 const reportLoading = ref(false);
 const vendorStation = ref('');
+const emailPlan = ref<VendorEmailPlan | null>(null);
+const emailBusy = ref(false);
+const pendingVendors = computed(() => (emailPlan.value?.vendors ?? []).filter((v) => !v.alreadySent));
+const emailSummary = computed(() => (pendingVendors.value.length
+  ? 'Each vendor gets an Excel list of the credited meters at their stations: meter number, customer name, kWh and date. No tokens are included.'
+  : 'There is nothing new to send.'));
+
+async function previewEmail() {
+  emailBusy.value = true; actionError.value = ''; notice.value = '';
+  try { emailPlan.value = await gifts.previewVendorEmails(id); }
+  catch (e) { actionError.value = giftErrorMessage(e); }
+  finally { emailBusy.value = false; }
+}
+async function sendEmails() {
+  emailBusy.value = true;
+  try {
+    const r = await gifts.sendVendorEmails(id);
+    notice.value = `Sent ${r.sent} vendor email(s).${r.skipped ? ` ${r.skipped} already sent.` : ''}`;
+    if (r.failed.length) actionError.value = `Not sent to ${r.failed.map((f) => `${f.vendorName} (${f.message})`).join(', ')}.`;
+  } catch (e) { actionError.value = giftErrorMessage(e); }
+  finally { emailBusy.value = false; emailPlan.value = null; }
+}
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 let filterTimer: ReturnType<typeof setTimeout> | null = null;
@@ -294,7 +329,9 @@ function syncPolling() {
 
 async function downloadPdf() {
   reportLoading.value = true; actionError.value = '';
+  let win: Window | undefined;
   try {
+    win = openPrintWindow(); // opened on the click itself; after the fetch a browser may block it
     report.value = await gifts.fetchReport(id);
     const r = report.value; const s = r.summary;
     printPdf({
@@ -313,8 +350,8 @@ async function downloadPdf() {
         { title: 'Notices', columns: ['Channel', 'Sent', 'Failed', 'No contact'], rows: [['SMS', s.sms.sent, s.sms.failed, s.sms.noContact], ['Email', s.email.sent, s.email.failed, s.email.noContact]] },
         { title: 'Meters', columns: ['Customer', 'Meter', 'Station', 'Status', 'Delivered at', 'kWh'], rows: r.recipients.map((x) => [x.customerName ?? '', x.meterId, x.stationId ?? '', x.status, x.deliveredAt ?? '', x.kwh ?? '']) },
       ],
-    });
-  } catch (e) { actionError.value = giftErrorMessage(e); }
+    }, win);
+  } catch (e) { win?.close(); actionError.value = giftErrorMessage(e); }
   finally { reportLoading.value = false; }
 }
 

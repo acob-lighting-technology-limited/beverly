@@ -90,7 +90,12 @@ export function exportCsv<T>(filenameBase: string, rows: T[], columns: Column<T>
 }
 
 /** Fetch a server CSV endpoint with the staff token and save it. */
-export async function downloadAuthedCsv(path: string, filenameBase: string): Promise<void> {
+export function downloadAuthedCsv(path: string, filenameBase: string): Promise<void> {
+    return downloadAuthedFile(path, filenameBase, 'csv');
+}
+
+/** Fetch a server file with the staff token and save it under a timestamped name. */
+export async function downloadAuthedFile(path: string, filenameBase: string, extension: string): Promise<void> {
     const token = localStorage.getItem('beverly.staff.access_token');
     const res = await fetch(`${API_BASE}${path}`, {
         headers: token ? { ...STAFF_PORTAL_HEADERS, Authorization: `Bearer ${token}` } : { ...STAFF_PORTAL_HEADERS },
@@ -98,7 +103,7 @@ export async function downloadAuthedCsv(path: string, filenameBase: string): Pro
     });
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     const blob = await res.blob();
-    triggerDownload(blob, `${filenameBase}-${timestamp()}.csv`);
+    triggerDownload(blob, `${filenameBase}-${timestamp()}.${extension}`);
 }
 
 export type PdfTable = {
@@ -125,10 +130,19 @@ function escapeHtml(value: unknown): string {
  * Open a print-ready window styled as a Beverly report. The browser's
  * "Save as PDF" target produces the PDF — no third-party dependency.
  */
-export function printPdf(doc: PdfDoc): void {
+export function openPrintWindow(): Window {
+    // Not 'noopener' in the feature string: that makes window.open return null, so nothing was ever written. The opener
+    // link is cut by hand instead.
+    const win = window.open('', '_blank', 'width=900,height=1000');
+    if (!win) throw new Error('The report window was blocked. Allow pop-ups for this site, then try again.');
+    win.opener = null;
+    return win;
+}
+
+/** Pass a window from openPrintWindow() when the data is fetched after the click, so the pop-up is not blocked. */
+export function printPdf(doc: PdfDoc, target?: Window): void {
     const { theme, logoUrl } = resolveWalletPrintBranding();
-    const win = window.open('', '_blank', 'noopener,width=900,height=1000');
-    if (!win) return;
+    const win = target ?? openPrintWindow();
 
     const metaHtml = (doc.meta ?? [])
         .map((m) => `<div class="meta"><span>${escapeHtml(m.label)}</span><strong>${escapeHtml(m.value)}</strong></div>`)

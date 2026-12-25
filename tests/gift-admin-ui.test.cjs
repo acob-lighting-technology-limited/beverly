@@ -31,7 +31,7 @@ assert(/to: '\/gifts'[^\n]*gift\.campaigns\.view/.test(shell), "menu entry is pe
 const required = {
   list: ["gift-table", "gift-new", "gift-refresh"],
   create: ["gift-form", "gift-name", "gift-kwh", "gift-cap", "gift-notify", "gift-scope", "gift-audience", "gift-save"],
-  detail: ["gift-board", "gift-recipients", "gift-dryrun", "gift-report-pdf", "gift-report-csv", "gift-search", "gift-status-filter", "gift-station-filter"],
+  detail: ["gift-board", "gift-recipients", "gift-dryrun", "gift-report-pdf", "gift-report-xlsx", "gift-search", "gift-status-filter", "gift-station-filter"],
 };
 for (const [view, ids] of Object.entries(required)) {
   for (const id of ids) assert(views[view].includes(`data-testid="${id}"`), `${view} view is missing data-testid ${id}`);
