@@ -47,6 +47,7 @@
     },
     "api/wallet.mjs": {
       "maxDuration": 60,
+      "includeFiles": "packages/tokens/fonts/*.ttf",
       "excludeFiles": "{tmp,docs,tests,assets,backend/data,replica-screenshots,source-crawl,legacy-reference-app}/**"
     },
     "api/[...path].js": {

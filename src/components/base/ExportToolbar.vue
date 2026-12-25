@@ -44,7 +44,6 @@ import BaseButton from "./BaseButton.vue";
 import {
   exportReportCsvText,
   exportReportExcelXml,
-  exportReportPdfText,
   downloadTextFile
 } from "../../services/import-export.mjs";
 
@@ -132,8 +131,7 @@ export default {
           if (this.pdfExporter) {
             await this.pdfExporter();
           } else {
-            const pdf = exportReportPdfText(this.title, this.columns, this.rows);
-            downloadTextFile(`${base}.pdf`, pdf, "application/pdf");
+            await this.downloadTablePdf(`${base}.pdf`);
           }
         } else if (format === "json") {
           const json = JSON.stringify(this.rows, null, 2);
@@ -149,31 +147,51 @@ export default {
         this.exporting = false;
       }
     },
+    async downloadTablePdf(filename) {
+      const { downloadBrandedPdf } = await import("@beverly/tokens/pdf-report-browser");
+      await downloadBrandedPdf({
+        title: this.title,
+        kicker: "Operations record",
+        preparedBy: "Beverly CRM",
+        sections: [
+          { type: "kpis", items: [{ label: "Records", value: this.rows.length.toLocaleString("en-NG") }] },
+          {
+            type: "table",
+            heading: "Records",
+            columns: this.columns.map((column) => ({ header: column.label || column.key || column })),
+            rows: this.rows.map((row) => this.columns.map((column) => this.cellText(column, row)))
+          }
+        ]
+      }, filename);
+    },
+    cellText(column, row) {
+      const value = typeof column.value === "function" ? column.value(row) : row[column.key || column];
+      return String(value ?? "");
+    },
     printTable() {
-      const headers = this.columns.map((c) => `<th>${c.label || c.key || c}</th>`).join("");
+      const escape = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      const headers = this.columns.map((c) => `<th>${escape(c.label || c.key || c)}</th>`).join("");
       const body = this.rows
         .map((row) => {
           const cells = this.columns
             .map((col) => {
-              const key = col.key || col;
-              const val = typeof col.value === "function" ? col.value(row) : row[key];
-              return `<td>${val ?? ""}</td>`;
+              return `<td>${escape(this.cellText(col, row))}</td>`;
             })
             .join("");
           return `<tr>${cells}</tr>`;
         })
         .join("");
-      const html = `<!DOCTYPE html><html><head><title>${this.title} — Beverly</title><style>
-        body{font-family:Inter,system-ui,sans-serif;padding:24px;color:#1e293b}
-        h1{font-size:18px;margin:0 0 4px}
-        p{font-size:12px;color:#64748b;margin:0 0 16px}
+      const html = `<!DOCTYPE html><html><head><title>${escape(this.title)} — Beverly</title><style>
+        body{font-family:Helvetica,Arial,sans-serif;padding:24px;color:#0f1a12;border-top:4px solid #138a2f;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        h1{font-size:23px;margin:0 0 4px;padding-bottom:10px;border-bottom:1px solid #e1e9e3}
+        p{font-size:11px;color:#546258;margin:0 0 18px}
         table{width:100%;border-collapse:collapse;font-size:12px}
-        th{background:#059669;color:#fff;padding:8px 12px;text-align:left;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:10px}
-        td{padding:8px 12px;border-bottom:1px solid #e2e8f0}
-        tr:nth-child(even){background:#f8fafc}
+        th{color:#546258;padding:8px 12px;text-align:left;font-weight:600;font-size:11px;border-bottom:2px solid #0f1a12}
+        td{padding:8px 12px;border-bottom:1px solid #e1e9e3}
+        tr:nth-child(even){background:#eef6f0}
         @media print{body{padding:0}}
       </style></head><body>
-        <h1>${this.title}</h1>
+        <h1>${escape(this.title)}</h1>
         <p>Beverly Energy Operations — Generated ${new Date().toLocaleString()}</p>
         <table><thead><tr>${headers}</tr></thead><tbody>${body}</tbody></table>
       </body></html>`;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPrintDocument, exportTimestamp, resolveWalletPrintBranding, rowsToCsv, sanitizeSpreadsheetValue } from '../packages/tokens/wallet-export.js';
+import { exportTimestamp, reportTable, rowsToCsv, sanitizeSpreadsheetValue } from '../packages/tokens/wallet-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,28 +39,11 @@ assert.equal(unsummedCsv, `Transaction ID,Amount (NGN),VAT (NGN),Status\r\nTX-10
 const noMoneyCsv = rowsToCsv([{ name: 'Ada', note: 'ok' }], columns, { includeTotals: true });
 assert.equal(noMoneyCsv, `Name,Note\r\nAda,ok`);
 
-const printDocument = buildPrintDocument({ title: '<Wallet Report>', rows: [{ name: 'Ada', note: '<script>alert(1)</script>' }], columns });
-assert.match(printDocument, /&lt;Wallet Report&gt;/);
-assert.doesNotMatch(printDocument, /<script>alert\(1\)<\/script>/);
-assert.match(printDocument, /@page\{size:landscape/);
-
-const darkPrintDocument = buildPrintDocument({ title: 'Dark report', rows: [{ name: 'Ada', note: 'Ready' }], columns, theme: 'dark', logoUrl: 'https://example.test/beverly-mark-light.png' });
-assert.match(darkPrintDocument, /<html lang="en" data-theme="dark">/);
-assert.match(darkPrintDocument, /beverly-mark-light\.png/);
-assert.match(darkPrintDocument, /document\.images/);
-assert.deepEqual(resolveWalletPrintBranding(null), { theme: 'dark', logoUrl: '/brand/beverly-mark-light.png' });
-const lightBranding = resolveWalletPrintBranding({
-  documentElement: { getAttribute: () => 'light' },
-  defaultView: { getComputedStyle: () => ({ getPropertyValue: () => 'url("/brand/beverly-mark.png")' }) },
-  baseURI: 'https://wallet.example.test/wallet-admin/',
-});
-assert.deepEqual(lightBranding, { theme: 'light', logoUrl: 'https://wallet.example.test/brand/beverly-mark.png' });
-const darkBranding = resolveWalletPrintBranding({
-  documentElement: { getAttribute: () => 'executive' },
-  defaultView: { getComputedStyle: () => ({ getPropertyValue: () => 'url("/brand/beverly-mark-light.png")' }) },
-  baseURI: 'https://wallet.example.test/wallet-admin/',
-});
-assert.deepEqual(darkBranding, { theme: 'dark', logoUrl: 'https://wallet.example.test/brand/beverly-mark-light.png' });
+// The PDF export is a real file in the shared report design, with money columns right-aligned and totalled.
+const table = reportTable(moneyRows, moneyColumns, true);
+assert.deepEqual(table.totals, ['Total', '4000.00', '300.00', '']);
+assert.equal(table.columns[1].align, 'right');
+assert.equal(reportTable(moneyRows, moneyColumns, false).totals, undefined);
 
 const requiredExportSurfaces = [
   'apps/admin/src/views/Applications.vue', 'apps/admin/src/views/Announcements.vue',
@@ -96,9 +79,7 @@ assert.match(menu, /:station-options="stationOptions"/);
 assert.match(menu, /:status-options="statusOptions"/);
 
 const adminExport = fs.readFileSync(path.join(root, 'apps/admin/src/lib/export.ts'), 'utf8');
-assert.match(adminExport, /resolveWalletPrintBranding\(\)/);
-assert.match(adminExport, /<img src="\$\{escapeHtml\(logoUrl\)\}" alt="Beverly"/);
-assert.doesNotMatch(adminExport, /<div class="mark">B<\/div>/);
+assert.match(adminExport, /downloadBrandedPdf/);
 
 const wizard = fs.readFileSync(path.join(root, 'packages/tokens/WalletExportWizard.vue'), 'utf8');
 assert.match(wizard, /Choose record scope/);
@@ -125,3 +106,4 @@ assert.match(walletCss, /max-height:calc\(100dvh - 16px\)/);
 assert.match(walletCss, /grid-template-columns:repeat\(2, minmax\(0,1fr\)\)/);
 
 console.log('wallet export experience passed');
+assert.doesNotMatch(adminExport, /window\.open/);

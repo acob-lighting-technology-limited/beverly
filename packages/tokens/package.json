@@ -69,7 +69,14 @@
     "season.css",
     "season-window.js",
     "season-window.d.ts",
-    "season"
+    "season",
+    "pdf-report.js",
+    "pdf-report.d.ts",
+    "pdf-report-browser.js",
+    "pdf-report-browser.d.ts",
+    "pdf-report-node.js",
+    "pdf-report-node.d.ts",
+    "fonts"
   ],
   "exports": {
     ".": {
@@ -204,6 +211,25 @@
       "types": "./season-window.d.ts",
       "import": "./season-window.js",
       "default": "./season-window.js"
+    },
+    "./pdf-report": {
+      "types": "./pdf-report.d.ts",
+      "import": "./pdf-report.js",
+      "default": "./pdf-report.js"
+    },
+    "./pdf-report-browser": {
+      "types": "./pdf-report-browser.d.ts",
+      "import": "./pdf-report-browser.js",
+      "default": "./pdf-report-browser.js"
+    },
+    "./pdf-report-node": {
+      "types": "./pdf-report-node.d.ts",
+      "import": "./pdf-report-node.js",
+      "default": "./pdf-report-node.js"
     }
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "@pdf-lib/fontkit": "^1.1.1"
   }
 }

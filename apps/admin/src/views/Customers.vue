@@ -157,8 +157,8 @@ function tierBadge(t: number) {
     return t >= 2 ? 'success' : t === 1 ? 'info' : 'neutral';
 }
 
-function exportPdfDoc() {
-    printPdf({
+async function exportPdfDoc() {
+    await printPdf({
         title: 'Customers',
         subtitle: `${customers.value.length} loaded customers`,
         meta: [
