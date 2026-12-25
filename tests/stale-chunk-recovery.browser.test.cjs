@@ -11,10 +11,24 @@ const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 const TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const user = { id: "staff-1", email: "staff@example.test", full_name: "Test Staff", role: "super-admin", password_reset_required: false };
 
+// Served over HTTP, not intercepted in the browser: these calls race page reloads, and a lost reply would
+// leave the app waiting on /admin/me. Other data calls fail cleanly instead of returning a shape no API sends.
+function apiReply(pathname) {
+  if (pathname.endsWith("/auth/password-login")) return { access_token: "test-token", user };
+  if (pathname.endsWith("/mfa/status")) return { enrolled: false, verified: false };
+  if (pathname.endsWith("/admin/me")) return { user, permissions: ["wallet.dashboard.view"] };
+  return null;
+}
+
 /** state.dashboard: "ok" | "missing" (404) | "html" (the old SPA-fallback behaviour) */
 function startServer(state) {
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
+    if (pathname.startsWith("/api/")) {
+      const body = apiReply(pathname);
+      response.writeHead(body ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return response.end(JSON.stringify(body ?? { error: "unavailable", message: "Unavailable" }));
+    }
     const requested = path.resolve(dist, pathname.replace(/^\/wallet-admin\/?/, "") || "index.html");
     const exists = requested.startsWith(dist) && fs.existsSync(requested) && fs.statSync(requested).isFile();
     const isDashboard = /\/assets\/Dashboard-[^/]+\.js$/.test(pathname);
@@ -32,13 +46,6 @@ function startServer(state) {
 
 async function openLogin(browser, base, serviceWorkers) {
   const context = await browser.newContext({ serviceWorkers });
-  await context.route("**/api/**", (route) => {
-    const url = route.request().url();
-    const body = url.includes("/auth/password-login") ? { access_token: "test-token", user }
-      : url.includes("/mfa/status") ? { enrolled: false, verified: false }
-        : url.includes("/admin/me") ? { user, permissions: ["wallet.dashboard.view"] } : {};
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-  });
   const page = await context.newPage();
   await page.goto(`${base}/wallet-admin/login?reason=session_timeout`);
   await page.locator('input[type="password"]').waitFor();
@@ -51,10 +58,17 @@ async function signIn(page) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
-const onDashboard = (page) => page.waitForFunction(
-  () => location.pathname === "/wallet-admin/" && !document.querySelector('input[type="password"]') && document.querySelector("nav, aside"),
-  null, { timeout: 15000 },
-);
+// Longer than the app's own 20s request limit, so a slow call is not reported as a failed recovery.
+async function onDashboard(page) {
+  try {
+    await page.locator(".bw-shell aside.bw-sidebar").waitFor({ state: "attached", timeout: 30000 });
+    assert.equal(new URL(page.url()).pathname, "/wallet-admin/");
+  } catch (error) {
+    const text = await page.locator("body").innerText({ timeout: 5000 }).catch(() => "(unreadable)");
+    console.error("Dashboard did not open:", page.url(), JSON.stringify(text.slice(0, 300)));
+    throw error;
+  }
+}
 
 (async () => {
   assert.ok(fs.existsSync(path.join(dist, "index.html")), "Build wallet-admin before running this browser test.");
