@@ -491,39 +491,39 @@ function reportInsights(kp: ReportOverview['kpis']): string[] {
     const primaryStation = report.value?.breakdowns.topStations[0];
     const insights: Record<ReportFamily, string[]> = {
         financial: [
-            `Delivered revenue totalled ${naira(kp.revenueMinor)}.`,
-            `Successful funding totalled ${naira(kp.fundingApprovedMinor)}.`,
-            `Settled net value totalled ${naira(kp.settlementNetMinor)}.`,
-            `Approved refunds totalled ${naira(kp.refundApprovedMinor)}.`,
+            `Energy sales that were delivered came to ${naira(kp.revenueMinor)}.`,
+            `${naira(kp.fundingApprovedMinor)} was added to wallets.`,
+            `Settled net came to ${naira(kp.settlementNetMinor)}.`,
+            `${naira(kp.refundApprovedMinor)} was refunded.`,
         ],
         transactions: [
-            `Delivery success reached ${success}% across processed purchases.`,
+            `${success}% of purchases went through.`,
             `${fmtNum(kp.deliveredCount)} purchases were delivered.`,
             `${fmtNum(kp.failedCount)} purchases failed.`,
-            primaryStation ? `${primaryStation.station_id} generated the highest delivered revenue.` : 'No station ranking was available.',
+            primaryStation ? `${primaryStation.station_id} sold the most energy.` : 'No station could be ranked.',
         ],
         'vendors-wallets': [
-            `Successful funding totalled ${naira(kp.fundingApprovedMinor)}.`,
-            `Ledger net flow totalled ${naira(kp.ledgerNetMinor ?? 0)}.`,
-            `Current active holds totalled ${naira(kp.activeHoldsMinor ?? 0)}.`,
+            `${naira(kp.fundingApprovedMinor)} was added to wallets.`,
+            `Ledger net flow came to ${naira(kp.ledgerNetMinor ?? 0)}.`,
+            `Active holds right now: ${naira(kp.activeHoldsMinor ?? 0)}.`,
             `${fmtNum(kp.newVendors)} vendors joined during the period.`,
         ],
         audit: [
-            `${fmtNum(kp.auditLogsCount ?? 0)} audit events were recorded.`,
+            `${fmtNum(kp.auditLogsCount ?? 0)} actions were recorded.`,
             `${fmtNum(kp.securityEventsCount ?? 0)} security events were recorded.`,
-            `${fmtNum(kp.securityAlertsHigh ?? 0)} high-priority alerts were recorded.`,
+            `${fmtNum(kp.securityAlertsHigh ?? 0)} of them were serious.`,
         ],
         disputes: [
-            `${fmtNum(kp.disputesOpened)} disputes opened during the period.`,
-            `${fmtNum(kp.refundCount)} refund requests were created.`,
-            `Approved refunds totalled ${naira(kp.refundApprovedMinor)}.`,
-            `Refund requests represented ${refundRate}% of purchases.`,
+            `${fmtNum(kp.disputesOpened)} disputes were opened.`,
+            `${fmtNum(kp.refundCount)} refunds were asked for.`,
+            `${naira(kp.refundApprovedMinor)} was refunded.`,
+            `${refundRate}% of purchases led to a refund request.`,
         ],
         general: [
-            `Delivery success reached ${success}% across processed purchases.`,
-            `Successful funding totalled ${naira(kp.fundingApprovedMinor)}.`,
-            `Approved refunds totalled ${naira(kp.refundApprovedMinor)}.`,
-            primaryStation ? `${primaryStation.station_id} generated the highest delivered revenue.` : 'No station ranking was available.',
+            `${success}% of purchases went through.`,
+            `${naira(kp.fundingApprovedMinor)} was added to wallets.`,
+            `${naira(kp.refundApprovedMinor)} was refunded.`,
+            primaryStation ? `${primaryStation.station_id} sold the most energy.` : 'No station could be ranked.',
         ],
     };
     return insights[selectedFamily.value];

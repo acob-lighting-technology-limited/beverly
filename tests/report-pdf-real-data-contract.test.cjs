@@ -24,9 +24,9 @@ assert.match(reportsView, /disputeRows: countRows/);
 assert.match(reportsView, /settlementRows: countRows/);
 assert.match(reportsView, /sources: report\.value\.sources/);
 
-assert.match(reportPdf, /Data provenance/);
-assert.match(reportPdf, /No estimated fields are used in this PDF\./);
-assert.match(reportPdf, /performance by SiteID/);
+assert.match(reportPdf, /Where these numbers come from/);
+assert.match(reportPdf, /Nothing is estimated\./);
+assert.match(reportPdf, /results by SiteID/);
 assert.match(reportPdf, /downloadBrandedPdf/);
 assert.match(design, /\/brand\/beverly-lockup\.png/);
 assert.doesNotMatch(reportPdf, /Staff Logs|System Logs/);

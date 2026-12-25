@@ -182,13 +182,13 @@ export default {
         })
         .join("");
       const html = `<!DOCTYPE html><html><head><title>${escape(this.title)} — Beverly</title><style>
-        body{font-family:Helvetica,Arial,sans-serif;padding:24px;color:#0d1e1a;border-top:6px solid #08211a;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-        h1{font-size:23px;margin:0 0 4px;padding-bottom:10px;border-bottom:1px solid #dae2de}
-        p{font-size:11px;color:#616f6a;margin:0 0 18px}
+        body{font-family:Helvetica,Arial,sans-serif;padding:24px;color:#0f1a12;border-top:4px solid #138a2f;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        h1{font-size:23px;margin:0 0 4px;padding-bottom:10px;border-bottom:1px solid #e1e9e3}
+        p{font-size:11px;color:#546258;margin:0 0 18px}
         table{width:100%;border-collapse:collapse;font-size:12px}
-        th{background:#08211a;color:#fff;padding:8px 12px;text-align:left;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:10px}
-        td{padding:8px 12px;border-bottom:1px solid #dae2de}
-        tr:nth-child(even){background:#f6f8f7}
+        th{color:#546258;padding:8px 12px;text-align:left;font-weight:600;font-size:11px;border-bottom:2px solid #0f1a12}
+        td{padding:8px 12px;border-bottom:1px solid #e1e9e3}
+        tr:nth-child(even){background:#eef6f0}
         @media print{body{padding:0}}
       </style></head><body>
         <h1>${escape(this.title)}</h1>

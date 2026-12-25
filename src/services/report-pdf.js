@@ -14,12 +14,12 @@ export function chartSections(family, chartData = []) {
     const total = chartData.reduce((sum, row) => sum + (Number(row.value) || 0), 0) || 1;
     return [{
       type: "share",
-      heading: "Distribution",
-      items: chartData.map((row) => ({ label: String(row.label || ""), value: count(row.value), pct: Math.round(((Number(row.value) || 0) / total) * 100) }))
+      heading: "How it splits",
+      items: chartData.map((row) => ({ label: String(row.label || ""), value: count(row.value), count: Number(row.value) || 0, pct: Math.round(((Number(row.value) || 0) / total) * 100) }))
     }];
   }
   const format = MONEY_CHARTS.includes(family) ? naira : count;
-  const series = family === "settlement" ? [["Purchases by period", "purchases"], ["Funding by period", "funding"]] : [["Trend", "value"]];
+  const series = family === "settlement" ? [["Purchases by period", "purchases"], ["Funding by period", "funding"]] : [["Over time", "value"]];
   return series.map(([heading, key]) => ({ type: "bars", heading, format, points: chartData.slice(-31).map((row) => point(row, key)) }));
 }
 
@@ -27,26 +27,27 @@ export function downloadReportPdf(input) {
   const cell = (column, row) => (typeof column.value === "function" ? column.value(row) : row[column.key]);
   return downloadBrandedPdf({
     title: input.title,
-    kicker: "Operations performance report",
+    kicker: "Performance report",
     period: String(input.period || "").replace("|", "·"),
     preparedBy: "Beverly CRM",
     cover: true,
+    headline: input.kpis?.[0] ? { label: input.kpis[0].label, value: String(input.kpis[0].value) } : null,
     sections: [
       {
         type: "kpis",
-        heading: "Executive summary",
+        heading: "The main numbers",
+        lede: input.kpis?.[0] ? `${input.kpis[0].label} came to ${input.kpis[0].value} in these dates.` : undefined,
         items: (input.kpis || []).slice(0, 6).map((kpi) => ({
           label: kpi.label,
           value: String(kpi.value),
           note: kpi.delta == null ? undefined : `${kpi.delta >= 0 ? "Up" : "Down"} ${Math.abs(kpi.delta)}% on the previous period`
         }))
       },
-      { type: "notes", heading: "Key findings", items: input.insights || [] },
+      { type: "notes", heading: "What stands out", items: input.insights || [] },
       ...chartSections(input.family, input.chartData),
       {
         type: "table",
-        heading: "Detail",
-        newPage: true,
+        heading: "Full list",
         columns: input.columns.map((column) => ({ header: column.label })),
         rows: (input.rows || []).map((row) => input.columns.map((column) => String(cell(column, row) ?? "—")))
       }

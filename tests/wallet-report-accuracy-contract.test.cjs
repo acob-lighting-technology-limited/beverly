@@ -41,9 +41,9 @@ assert.match(page, /Purchases use recorded event StationIDs/);
 assert.match(page, /Related financial activity uses current owner assignments/);
 assert.match(page, /if \(siteId\.value\) q\.set\('site_id', siteId\.value\)/);
 
-assert.match(pdf, /Approved refunds by day/);
-assert.match(pdf, /Successful funding by day/);
-assert.match(pdf, /Disputes by status/);
+assert.match(pdf, /Money refunded, day by day/);
+assert.match(pdf, /Money added to wallets, day by day/);
+assert.match(pdf, /Where disputes stand/);
 assert.match(pdf, /Actual approved amounts|Approved refunds/);
 
 console.log("wallet report accuracy contract passed");

@@ -3,8 +3,28 @@ import { buildReportPdf } from './pdf-report.js';
 import { RIBBON } from './season-window.js';
 import { downloadBlob } from './wallet-export.js';
 
+const FONTS = {
+    regular: new URL('./fonts/inter-400.ttf', import.meta.url).href,
+    medium: new URL('./fonts/inter-500.ttf', import.meta.url).href,
+    semibold: new URL('./fonts/inter-600.ttf', import.meta.url).href,
+    bold: new URL('./fonts/inter-700.ttf', import.meta.url).href,
+    heading: new URL('./fonts/jakarta-600.ttf', import.meta.url).href,
+    display: new URL('./fonts/jakarta-800.ttf', import.meta.url).href,
+    mono: new URL('./fonts/mono-500.ttf', import.meta.url).href,
+};
+
+/** A report without its typefaces would be a different document, so a failed font load is an error. */
+async function loadFonts() {
+    const entries = await Promise.all(Object.entries(FONTS).map(async ([name, url]) => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('The report fonts could not be loaded. Check your connection and try again.');
+        return [name, new Uint8Array(await response.arrayBuffer())];
+    }));
+    return Object.fromEntries(entries);
+}
+
 /** The brand files are far larger than a page needs, so they are scaled down before being embedded. */
-async function bytes(url) {
+async function logoBytes(url) {
     try {
         const response = await fetch(url);
         if (!response.ok) return null;
@@ -23,10 +43,11 @@ async function bytes(url) {
 
 export async function downloadBrandedPdf(options, filename) {
     const seasonal = Boolean(document.documentElement.dataset.season);
-    const [logo, coverLogo] = await Promise.all([
-        bytes('/brand/beverly-lockup.png'),
-        options.cover ? bytes('/brand/beverly-lockup-white.png') : null,
+    const [fonts, logo, coverLogo] = await Promise.all([
+        loadFonts(),
+        logoBytes('/brand/beverly-lockup.png'),
+        options.cover ? logoBytes('/brand/beverly-lockup-white.png') : null,
     ]);
-    const pdf = await buildReportPdf({ ...options, logo, coverLogo, ribbon: seasonal ? RIBBON : null });
+    const pdf = await buildReportPdf({ ...options, fonts, logo, coverLogo, ribbon: seasonal ? RIBBON : null });
     downloadBlob(new Blob([pdf], { type: 'application/pdf' }), filename);
 }

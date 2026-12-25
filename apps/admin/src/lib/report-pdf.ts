@@ -40,25 +40,44 @@ const label = (key: string) => key.replace(/_/g, ' ').replace(/^./, (c) => c.toU
 
 /** Which daily figure leads each family's chart. */
 const TREND: Record<ReportFamily, { field: keyof Day; heading: string; money: boolean }> = {
-    financial: { field: 'revenueMinor', heading: 'Delivered revenue by day', money: true },
-    general: { field: 'revenueMinor', heading: 'Delivered revenue by day', money: true },
-    transactions: { field: 'purchaseCount', heading: 'Transaction volume by day', money: false },
-    'vendors-wallets': { field: 'fundingMinor', heading: 'Successful funding by day', money: true },
-    audit: { field: 'auditLogsCount', heading: 'Audit activity by day', money: false },
-    disputes: { field: 'refundMinor', heading: 'Approved refunds by day', money: true },
+    financial: { field: 'revenueMinor', heading: 'Energy sales, day by day', money: true },
+    general: { field: 'revenueMinor', heading: 'Energy sales, day by day', money: true },
+    transactions: { field: 'purchaseCount', heading: 'Purchases, day by day', money: false },
+    'vendors-wallets': { field: 'fundingMinor', heading: 'Money added to wallets, day by day', money: true },
+    audit: { field: 'auditLogsCount', heading: 'Recorded actions, day by day', money: false },
+    disputes: { field: 'refundMinor', heading: 'Money refunded, day by day', money: true },
 };
 
+/** The on-screen card wording, said the everyday way. Terms not listed here are kept as they are. */
+const PLAIN: Record<string, string> = {
+    'Delivered revenue': 'Energy sales delivered', 'Approved funding': 'Money added to wallets', 'Energy value': 'Energy sales before VAT', 'Funding inflow': 'Money added to wallets',
+    'Settlement fees': 'Fees on settlements', 'Approved refunds': 'Money refunded', Transactions: 'Purchases', Failed: 'Failed purchases',
+    'Success rate': 'Purchases that went through', 'Audit events': 'Recorded actions', 'High alerts': 'Serious security alerts',
+    'Reconciliation mismatches': 'Records that do not match', Refunds: 'Money refunded',
+    'Delivered token value': 'Before VAT', 'Delivered purchases only': 'From delivered purchases', 'Selected statuses only': 'Only the statuses chosen',
+    'Failed purchases only': 'That did not go through', 'Delivered versus processed': 'Out of all purchases handled', 'Selected period': 'In these dates',
+    'Created during period': 'New in these dates', 'Recorded control actions': 'Actions saved in the system', 'Recorded security activity': 'Saved by the system',
+    'High and critical': 'High and very high risk', 'Actual approved amounts': 'Amounts that were approved',
+};
+const plain = (text: string) => PLAIN[text] ?? text.replace(/total requests$/, 'requests in all').replace(/runs$/, 'checks run');
+const RECORDS: Record<string, string> = { purchase_orders: 'Purchases', funding_requests: 'Wallet top-ups', refunds: 'Refunds' };
+const shortDay = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const friendlyPeriod = (period: string) => period.replace(/\d{4}-\d{2}-\d{2}/g, (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })).replace('|', '·');
+
 export async function downloadReportPdf(input: ReportPdfInput) {
+    const period = friendlyPeriod(input.period);
+    const cards = input.kpis.slice(0, 6).map((card) => ({ ...card, label: plain(card.label), note: card.note ? plain(card.note) : card.note }));
+    const ONE: Record<string, string> = { cases: 'case', requests: 'request', batches: 'batch', purchases: 'purchase' };
     const { family, money } = input;
     const counts = (heading: string, rows: CountRow[] = [], unit: string): ReportSection => ({
-        type: 'share', heading, items: rows.map((r) => ({ label: label(r.key), value: `${number(r.count)} ${unit}`, pct: r.pct })),
+        type: 'share', heading, unit: ONE[unit], items: rows.map((r) => ({ label: label(r.key), value: `${number(r.count)} ${unit}`, pct: r.pct, count: r.count })),
     });
     const amounts = (heading: string, rows: MoneyRow[] = []): ReportSection => ({
         type: 'share', heading, items: rows.map((r) => ({ label: label(r.key), value: money(r.minor), pct: r.pct })),
     });
     const bars = (field: keyof Day, heading: string, isMoney: boolean): ReportSection => ({
         type: 'bars', heading,
-        points: input.series.slice(-31).map((day) => ({ label: day.date.slice(5), value: Number(day[field]) || 0 })),
+        points: input.series.slice(-31).map((day) => ({ label: shortDay(day.date), value: Number(day[field]) || 0 })),
         // Whole naira on the axis; kobo there is noise.
         format: isMoney ? (v) => money(Math.round(v / 100) * 100).replace(/\.00$/, '') : number,
     });
@@ -69,48 +88,53 @@ export async function downloadReportPdf(input: ReportPdfInput) {
 
     const breakdown: ReportSection[] = family === 'audit'
         ? [
-            { type: 'table', heading: 'Top audit activities', columns: ['Action / operation', 'Occurrences', 'Share'].map((header) => ({ header })), rows: (input.auditBreakdown ?? []).map((r) => [label(r.action), number(r.count), `${r.pct}%`]) },
-            { type: 'share', heading: 'Security severity distribution', items: (input.securityBreakdown ?? []).map((r) => ({ label: label(r.severity), value: `${number(r.count)} alerts`, pct: r.pct, tone: serious(r.severity) ? 'danger' as const : undefined })) },
+            { type: 'table', heading: 'Most common actions', columns: ['Action', 'Times', 'Share of total'].map((header) => ({ header })), rows: (input.auditBreakdown ?? []).map((r) => [label(r.action), number(r.count), `${r.pct}%`]) },
+            { type: 'share', heading: 'How serious the security alerts were', unit: 'alert', items: (input.securityBreakdown ?? []).map((r) => ({ label: label(r.severity), value: `${number(r.count)} alerts`, pct: r.pct, count: r.count, tone: serious(r.severity) ? 'danger' as const : undefined })) },
         ]
         : family === 'disputes'
-            ? [counts('Disputes by status', input.disputeRows, 'cases'), counts('Refund requests by status', input.refundRows, 'requests')]
+            ? [counts('Where disputes stand', input.disputeRows, 'cases'), counts('Where refund requests stand', input.refundRows, 'requests')]
             : [
                 {
-                    type: 'table', heading: `${entity} performance by SiteID`,
-                    columns: [{ header: 'SiteID' }, { header: entity }, { header: 'Purchases' }, { header: 'Delivered' }, { header: 'Success' }, { header: 'Revenue', align: 'right' }],
+                    type: 'ranking', heading: `Top ${entity === 'SiteID' ? 'sites' : `${entity.toLowerCase()}s`} by sales`,
+                    items: input.entityBreakdowns.map((r) => ({ label: r.entityName, note: r.entityName === r.siteId ? undefined : r.siteId, value: money(r.revenueMinor), amount: r.revenueMinor })),
+                },
+                {
+                    type: 'table', heading: `${entity} results by SiteID`,
+                    columns: [{ header: 'SiteID' }, { header: entity }, { header: 'Purchases' }, { header: 'Delivered' }, { header: 'Success rate' }, { header: 'Sales', align: 'right', bar: true }],
                     rows: input.entityBreakdowns.map((r) => [r.siteId, r.entityName, number(r.purchaseCount), number(r.deliveredCount), `${Number(r.successRate || 0).toFixed(1)}%`, money(r.revenueMinor)]),
                 },
-                family === 'vendors-wallets' ? amounts('Funding by channel', input.fundingRows)
-                    : family === 'financial' ? counts('Settlement states', input.settlementRows, 'batches')
-                        : amounts('Revenue channels', input.actorRows),
-                ...(family === 'transactions' || family === 'general' ? [counts('Outcome mix', input.statusRows, 'purchases')] : []),
+                family === 'vendors-wallets' ? amounts('How money was added', input.fundingRows)
+                    : family === 'financial' ? counts('Where settlements stand', input.settlementRows, 'batches')
+                        : amounts('Who made the sales', input.actorRows),
+                ...(family === 'transactions' || family === 'general' ? [counts('How purchases ended', input.statusRows, 'purchases')] : []),
             ];
 
     const DAILY: Record<ReportFamily, [string, (day: Day) => string][]> = {
-        financial: [['Revenue', (d) => money(d.revenueMinor)], ['Energy', (d) => money(d.energyRevenueMinor)], ['VAT', (d) => money(d.vatMinor)], ['Funding', (d) => money(d.fundingMinor)], ['Refunds', (d) => money(d.refundMinor)]],
-        transactions: [['Transactions', (d) => number(d.purchaseCount)], ['Revenue', (d) => money(d.revenueMinor)]],
-        'vendors-wallets': [['Funding', (d) => money(d.fundingMinor)], ['Revenue', (d) => money(d.revenueMinor)], ['New vendors', (d) => number(d.newVendors)]],
-        audit: [['Audit logs', (d) => number(d.auditLogsCount ?? 0)], ['Security alerts', (d) => number(d.securityEventsCount ?? 0)]],
+        financial: [['Sales', (d) => money(d.revenueMinor)], ['Before VAT', (d) => money(d.energyRevenueMinor)], ['VAT', (d) => money(d.vatMinor)], ['Money added', (d) => money(d.fundingMinor)], ['Refunded', (d) => money(d.refundMinor)]],
+        transactions: [['Purchases', (d) => number(d.purchaseCount)], ['Sales', (d) => money(d.revenueMinor)]],
+        'vendors-wallets': [['Money added', (d) => money(d.fundingMinor)], ['Sales', (d) => money(d.revenueMinor)], ['New vendors', (d) => number(d.newVendors)]],
+        audit: [['Recorded actions', (d) => number(d.auditLogsCount ?? 0)], ['Security alerts', (d) => number(d.securityEventsCount ?? 0)]],
         disputes: [['Approved refunds', (d) => money(d.refundMinor)], ['Purchases', (d) => number(d.purchaseCount)]],
-        general: [['Revenue', (d) => money(d.revenueMinor)], ['Purchases', (d) => number(d.purchaseCount)], ['Funding', (d) => money(d.fundingMinor)], ['Refunds', (d) => money(d.refundMinor)], ['New customers', (d) => number(d.newCustomers)]],
+        general: [['Sales', (d) => money(d.revenueMinor)], ['Purchases', (d) => number(d.purchaseCount)], ['Money added', (d) => money(d.fundingMinor)], ['Refunded', (d) => money(d.refundMinor)], ['New customers', (d) => number(d.newCustomers)]],
     };
     const sources = Object.entries(input.sources ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
 
     await downloadBrandedPdf({
         title: input.title,
-        kicker: 'Executive performance report',
-        period: input.period.replace('|', '·'),
+        kicker: 'Performance report',
+        period,
         preparedBy: input.generatedBy,
         cover: true,
+        headline: cards[0] ?? null,
         sections: [
-            { type: 'kpis', heading: 'Executive summary', items: input.kpis.slice(0, 6) },
-            { type: 'notes', heading: 'Key findings', items: input.insights },
+            { type: 'kpis', heading: 'The main numbers', lede: cards[0] ? `${cards[0].label}: ${cards[0].value}` : undefined, items: cards, trend: input.series.slice(-31).map((day) => Number(day[trend.field]) || 0) },
+            { type: 'notes', heading: 'What stands out', items: input.insights },
             bars(trend.field, trend.heading, trend.money),
-            ...(family === 'audit' ? [bars('securityEventsCount', 'Security events by day', false)] : []),
-            ...breakdown.map((section, index) => (index === 0 ? { ...section, newPage: true } : section)),
-            { type: 'table', heading: 'Daily operational series', newPage: true, columns: [{ header: 'Date' }, ...DAILY[family].map(([header]) => ({ header, align: 'right' as const }))], rows: input.series.map((day) => [day.date, ...DAILY[family].map(([, value]) => value(day))]) },
-            { type: 'table', heading: 'Data provenance', columns: [{ header: 'Source table' }, { header: 'Rows read' }], rows: sources.map(([key, count]) => [key, number(Number(count))]) },
-            { type: 'notes', items: ['Figures are taken from approved operational records. No estimated fields are used in this PDF.'] },
+            ...(family === 'audit' ? [bars('securityEventsCount', 'Security events, day by day', false)] : []),
+            ...breakdown,
+            { type: 'table', heading: 'Every day in detail', columns: [{ header: 'Date' }, ...DAILY[family].map(([header]) => ({ header, align: 'right' as const }))], rows: input.series.map((day) => [shortDay(day.date), ...DAILY[family].map(([, value]) => value(day))]) },
+            { type: 'table', heading: 'Where these numbers come from', columns: [{ header: 'Records used' }, { header: 'How many' }], rows: sources.map(([key, count]) => [RECORDS[key] ?? label(key), number(Number(count))]) },
+            { type: 'notes', items: ['These numbers come from approved records. Nothing is estimated.'] },
         ],
     }, `beverly-${family}-report-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
