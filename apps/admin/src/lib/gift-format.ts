@@ -47,6 +47,7 @@ export const LIVE_STATUSES: readonly string[] = ['pilot_running', 'pilot_review'
 export const FINAL_STATUSES: readonly string[] = ['completed', 'cancelled', 'killed', 'rejected'];
 
 const EXCLUSION_TEXT: Record<string, string> = {
+    staff_excluded: 'Excluded by staff',
     no_station: 'No station on record',
     no_tariff: 'No tariff on record',
     tariff_unpriced: 'Tariff has no price',

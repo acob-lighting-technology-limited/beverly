@@ -240,9 +240,11 @@ async function pilotRows(campaignId: string) {
 /** Pilot all delivered and reviewed by a human -> schedule (future time) or start the full run. */
 export async function releasePilot(campaignId: string, actor: GiftActor) {
     const campaign = await getCampaign(campaignId);
-    const pilots = await pilotRows(campaignId);
+    // A pilot meter staff excluded (with a recorded reason) no longer blocks release, but at least one meter must have
+    // been delivered and confirmed, so the gift path is still proven end to end.
+    const pilots = (await pilotRows(campaignId)).filter((p) => p.status !== 'excluded');
     if (pilots.length === 0 || pilots.some((p) => p.status !== 'delivered')) {
-        throw new GiftCampaignError('Every pilot meter must show a confirmed delivery before the full run can be released.', 'pilot_not_clean', 409);
+        throw new GiftCampaignError('Every pilot meter must show a confirmed delivery, or be excluded with a reason, before the full run can be released.', 'pilot_not_clean', 409);
     }
     const future = campaign.scheduled_at && new Date(campaign.scheduled_at).getTime() > Date.now();
     const target: GiftCampaignStatus = future ? 'scheduled' : 'running';
@@ -252,6 +254,38 @@ export async function releasePilot(campaignId: string, actor: GiftActor) {
     await event(campaignId, 'pilot_released', actor, { target });
     await audit(actor, 'gift_campaign.pilot_released', campaignId, { target });
     return updated;
+}
+
+/**
+ * Take one failed or held pilot meter out of the campaign, with a reason, so a meter that cannot take a token (for example
+ * one whose key is out of sync) does not block the full run. Only a meter staff can see is stuck can be excluded, never one
+ * that is delivered or still being sent. The reason, the meter's earlier status and its last error go into the event log.
+ */
+export async function excludePilotMeter(campaignId: string, actor: GiftActor, recipientId: string, reason: string) {
+    const campaign = await getCampaign(campaignId);
+    if (campaign.status !== 'pilot_review') {
+        throw new GiftCampaignError('A pilot meter can only be excluded while the pilot is waiting for review.', 'invalid_state', 409);
+    }
+    const { data: row, error: readError } = await adminClient.from('gift_campaign_recipients')
+        .select('id, meter_id, status, is_pilot, last_error').eq('id', recipientId).eq('campaign_id', campaignId).maybeSingle();
+    if (readError) throw new GiftCampaignError(readError.message, 'db_error', 500);
+    if (!row || !row.is_pilot) throw new GiftCampaignError('That meter is not a pilot meter in this campaign.', 'not_found', 404);
+    if (!['review', 'failed'].includes(row.status as string)) {
+        throw new GiftCampaignError('Only a pilot meter that failed or is held for review can be excluded.', 'not_excludable', 409);
+    }
+    const previousStatus = row.status as string;
+    const previousError = (row.last_error as string | null) ?? null;
+    // Guarded on the status we just read, so a meter that changed in between is not excluded by mistake.
+    const { data: changed, error } = await adminClient.from('gift_campaign_recipients')
+        .update({ status: 'excluded', exclusion_reason: 'staff_excluded', next_attempt_at: null })
+        .eq('id', recipientId).eq('campaign_id', campaignId).eq('status', previousStatus).select('id');
+    if (error) throw new GiftCampaignError(error.message, 'db_error', 500);
+    if (!changed || changed.length !== 1) throw new GiftCampaignError('That meter changed while you were excluding it. Reload and try again.', 'conflict', 409);
+    await event(campaignId, 'recipient_excluded', actor, {
+        reason, pilot: true, meterId: row.meter_id, previousStatus, previousError,
+    }, recipientId);
+    await audit(actor, 'gift_campaign.pilot_meter_excluded', campaignId, { recipientId, meterId: row.meter_id, reason });
+    return { recipientId, meterId: row.meter_id as string };
 }
 
 /** Put failed or held pilot meters back in the queue and run the pilot again. */

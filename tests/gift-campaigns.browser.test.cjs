@@ -54,6 +54,7 @@ async function main() {
         if (action === "approve") { campaign.status = "approved"; campaign.approved_by = me.id; }
         if (action === "pilot") { /* unreachable: path ends with start */ }
         if (action === "start") campaign.status = "pilot_running";
+        if (action === "exclude") { const r = recipients.find((x) => x.id === req.postDataJSON().recipientId); r.status = "excluded"; r.exclusion_reason = "staff_excluded"; }
         return json({ ok: true, campaign });
       }
       if (p.endsWith(`/gifts/campaigns/${ID}/board`)) {
@@ -119,6 +120,21 @@ async function main() {
     await page.getByTestId("gift-board").waitFor();
     assert.equal(await page.getByTestId("gift-dispatcher-warning").count(), 0, "no warning when the scheduler is healthy");
     assert.equal(await page.getByTestId("gift-report").count(), 0, "no report until the run ends");
+
+    // Pilot review: only a held or failed pilot meter can be excluded, and only with a reason.
+    campaign.status = "pilot_review";
+    await page.reload({ waitUntil: "networkidle" });
+    await page.getByTestId("gift-recipients").waitFor();
+    assert.equal(await page.getByTestId("gift-exclude-M1").count(), 0, "a delivered meter cannot be excluded");
+    await page.getByTestId("gift-exclude-M2").click();
+    await page.getByTestId("gift-reason").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Exclude meter", exact: true }).last().isDisabled(), true, "a reason is required");
+    await page.getByTestId("gift-reason").fill("Meter key is out of sync");
+    await page.getByRole("button", { name: "Exclude meter", exact: true }).last().click();
+    await page.waitForFunction(() => /Excluded by staff/i.test(document.querySelector('[data-testid="gift-recipients"]')?.textContent ?? ""));
+    const excludeCall = calls.filter((c) => c.action === "exclude").at(-1);
+    assert.deepEqual(excludeCall.body, { recipientId: "r2", reason: "Meter key is out of sync" });
+    assert.equal(await page.getByTestId("gift-exclude-M2").count(), 0, "no second exclude on the same meter");
 
     // The maker cannot approve their own campaign.
     campaign.status = "pending_approval"; campaign.created_by = me.id;

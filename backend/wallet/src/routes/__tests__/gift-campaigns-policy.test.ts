@@ -48,7 +48,7 @@ describe('gift campaign route policy', () => {
         for (const path of ['pilot/start', 'pilot/retry', 'pilot/release', 'resume']) {
             expect(resolveMutationRoutePolicy('POST', `${GIFT_PREFIX}/campaigns/${id}/${path}`)?.money, path).toBe(true);
         }
-        for (const path of ['pause', 'kill', 'approve', 'reject', 'dry-run']) {
+        for (const path of ['pause', 'kill', 'approve', 'reject', 'dry-run', 'pilot/exclude']) {
             expect(resolveMutationRoutePolicy('POST', `${GIFT_PREFIX}/campaigns/${id}/${path}`)?.money, path).toBeFalsy();
         }
     });

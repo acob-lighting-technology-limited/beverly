@@ -103,7 +103,7 @@ export const useGiftStore = defineStore('gifts', {
             return res.campaign;
         },
         /** Runs one lifecycle step, then reloads the campaign. Errors are rethrown for the caller to show. */
-        async act(id: string, step: 'dry-run' | 'submit' | 'approve' | 'reject' | 'cancel' | 'pilot/start' | 'pilot/retry' | 'pilot/release' | 'pause' | 'resume' | 'kill', body?: Record<string, unknown>) {
+        async act(id: string, step: 'dry-run' | 'submit' | 'approve' | 'reject' | 'cancel' | 'pilot/start' | 'pilot/retry' | 'pilot/exclude' | 'pilot/release' | 'pause' | 'resume' | 'kill', body?: Record<string, unknown>) {
             this.busy = true;
             try {
                 const res = await api.post<{ campaign?: GiftCampaign }>(`${BASE}/campaigns/${id}/${step}`, body ?? {});

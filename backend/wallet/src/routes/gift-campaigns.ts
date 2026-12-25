@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { requireGiftPermission } from '../services/gift-access.js';
 import {
     approveCampaign, buildDryRun, cancelCampaign, createCampaign, getBoard, getCampaign, GiftCampaignError, killCampaign,
-    listCampaigns, listEvents, pauseCampaign, rejectCampaign, releasePilot, resumeCampaign, retryPilot, startPilot,
+    listCampaigns, listEvents, pauseCampaign, rejectCampaign, releasePilot, excludePilotMeter, resumeCampaign, retryPilot, startPilot,
     submitForApproval, type GiftActor,
 } from '../services/gift-campaigns.js';
 import { buildGiftReport, recordReportExport, toCsv } from '../services/gift-report.js';
@@ -95,6 +95,10 @@ const route: FastifyPluginAsync = async (fastify) => {
     fastify.post('/campaigns/:id/cancel', handle(async (req) => ({ ok: true, campaign: await cancelCampaign(idOf(req), actorOf(req)) })));
     fastify.post('/campaigns/:id/pilot/start', handle(async (req) => ({ ok: true, campaign: await startPilot(idOf(req), actorOf(req)) })));
     fastify.post('/campaigns/:id/pilot/retry', handle(async (req) => ({ ok: true, campaign: await retryPilot(idOf(req), actorOf(req)) })));
+    fastify.post('/campaigns/:id/pilot/exclude', handle(async (req) => {
+        const body = z.object({ recipientId: z.string().uuid(), reason: z.string().trim().min(3).max(500) }).parse(req.body ?? {});
+        return { ok: true, ...(await excludePilotMeter(idOf(req), actorOf(req), body.recipientId, body.reason)) };
+    }));
     fastify.post('/campaigns/:id/pilot/release', handle(async (req) => ({ ok: true, campaign: await releasePilot(idOf(req), actorOf(req)) })));
     fastify.post('/campaigns/:id/pause', handle(async (req) => ({ ok: true, campaign: await pauseCampaign(idOf(req), actorOf(req)) })));
     fastify.post('/campaigns/:id/resume', handle(async (req) => ({ ok: true, campaign: await resumeCampaign(idOf(req), actorOf(req)) })));
