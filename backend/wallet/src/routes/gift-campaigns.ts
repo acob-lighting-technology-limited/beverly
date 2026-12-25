@@ -6,7 +6,9 @@
  *   GET  /campaigns/:id/board              live dispatch board: counts, per-station progress, recipients (poll every 2-3s)
  *   GET  /campaigns/:id/events?after=      append-only event stream since an id
  *   GET  /campaigns/:id/report[.csv]       report data / CSV for the branded report
- *   GET  /campaigns/:id/vendor-list.csv    per-station list vendors use to tell customers (?stationId=)
+ *   GET  /campaigns/:id/vendor-list.xlsx   per-station list vendors use to tell customers (?stationId=)
+ *   GET  /campaigns/:id/vendor-email       who would be emailed which list
+ *   POST /campaigns/:id/vendor-email       email each vendor the gifted meters at their stations
  *   POST /campaigns                        create (draft)
  *   POST /campaigns/:id/dry-run            build the frozen recipient list and the numbers an approver reviews
  *   POST /campaigns/:id/submit | approve | reject | cancel
@@ -21,7 +23,9 @@ import {
     listCampaigns, listEvents, pauseCampaign, rejectCampaign, releasePilot, excludePilotMeter, resumeCampaign, retryPilot, startPilot,
     submitForApproval, type GiftActor,
 } from '../services/gift-campaigns.js';
-import { buildGiftReport, recordReportExport, toCsv } from '../services/gift-report.js';
+import { buildGiftReport, recordReportExport } from '../services/gift-report.js';
+import { buildCampaignWorkbook, buildVendorWorkbook } from '../services/gift-workbook.js';
+import { previewVendorEmails, sendVendorEmails } from '../services/gift-vendor-email.js';
 import { listStationDirectory } from '../services/token-engine.js';
 
 const route: FastifyPluginAsync = async (fastify) => {
@@ -60,23 +64,24 @@ const route: FastifyPluginAsync = async (fastify) => {
         await recordReportExport(idOf(req), actorOf(req), 'report');
         return { ok: true, report };
     }));
-    fastify.get('/campaigns/:id/report.csv', handle(async (req, reply) => {
+    const sendXlsx = (reply: FastifyReply, filename: string, file: Buffer) => reply
+        .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        .header('Content-Disposition', `attachment; filename="${filename.replace(/[^\w.-]+/g, '-')}"`)
+        .send(file);
+    fastify.get('/campaigns/:id/report.xlsx', handle(async (req, reply) => {
         const report = await buildGiftReport(idOf(req));
         await recordReportExport(idOf(req), actorOf(req), 'report');
-        return reply.header('Content-Type', 'text/csv; charset=utf-8')
-            .header('Content-Disposition', `attachment; filename="gift-report-${report.campaign.id}.csv"`)
-            .send(toCsv(report.recipients));
+        return sendXlsx(reply, `gift-report-${report.campaign.id}.xlsx`, await buildCampaignWorkbook(report));
     }));
-    fastify.get('/campaigns/:id/vendor-list.csv', handle(async (req, reply) => {
+    fastify.get('/campaigns/:id/vendor-list.xlsx', handle(async (req, reply) => {
         const stationId = String((req.query as { stationId?: string }).stationId ?? '').trim();
         if (!stationId) return reply.code(400).send({ error: 'station_required', message: 'Choose a station.' });
         const report = await buildGiftReport(idOf(req));
-        const rows = report.recipients.filter((r) => r.stationId === stationId && r.status === 'delivered');
         await recordReportExport(idOf(req), actorOf(req), 'vendor_list');
-        return reply.header('Content-Type', 'text/csv; charset=utf-8')
-            .header('Content-Disposition', `attachment; filename="gift-vendor-list-${stationId}.csv"`)
-            .send(toCsv(rows));
+        return sendXlsx(reply, `gift-vendor-list-${stationId}.xlsx`, await buildVendorWorkbook(report, [stationId]));
     }));
+    fastify.get('/campaigns/:id/vendor-email', handle(async (req) => ({ ok: true, plan: await previewVendorEmails(idOf(req)) })));
+    fastify.post('/campaigns/:id/vendor-email', handle(async (req) => ({ ok: true, result: await sendVendorEmails(idOf(req), actorOf(req)) })));
 
     fastify.post('/campaigns', handle(async (req, reply) => reply.code(201).send({ ok: true, campaign: await createCampaign(req.body, actorOf(req)) })));
     fastify.post('/campaigns/:id/dry-run', handle(async (req) => {

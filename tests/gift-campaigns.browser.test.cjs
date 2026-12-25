@@ -51,6 +51,7 @@ async function main() {
       if (req.method() === "POST" && p.includes(`/gifts/campaigns/${ID}/`)) {
         const action = p.split("/").pop();
         calls.push({ action, body: req.postDataJSON() });
+        if (action === "vendor-email") return json({ ok: true, result: { sent: 1, skipped: 0, failed: [] } });
         if (action === "approve") { campaign.status = "approved"; campaign.approved_by = me.id; }
         if (action === "pilot") { /* unreachable: path ends with start */ }
         if (action === "start") campaign.status = "pilot_running";
@@ -61,6 +62,13 @@ async function main() {
         return json({ ok: true, dispatcher, campaign: { id: ID, name: campaign.name, status: campaign.status },
           analytics: { total: 2, counts: { delivered: 1, review: 1 }, byStation: { "ST-1": { delivered: 1, review: 1 } }, kwhDelivered: 5, lastDeliveredAt: "2026-12-22T11:00:20Z", deliveredPercent: 50, perMinute: 1, etaMinutes: 3, failureReasons: { meter_offline: 1 } },
           recipients: { items: recipients, total: 2, limit: 25, offset: 0 }, lastEventId: 4 });
+      }
+      if (p.endsWith(`/gifts/campaigns/${ID}/report`)) {
+        return json({ ok: true, report: { generatedAt: "2026-12-22T12:00:00Z", complete: true, campaign: {}, stations: {}, recipients: [], reconciliation: { statusCountsTotal: 0, recipientsSaved: 0, balanced: true },
+          summary: { recipients: 2, excluded: 0, delivered: 1, review: 1, kwhDelivered: 5, firstDeliveredAt: null, lastDeliveredAt: null, sms: { sent: 0, failed: 0, noContact: 0 }, email: { sent: 0, failed: 0, noContact: 0 } } } });
+      }
+      if (p.endsWith(`/gifts/campaigns/${ID}/vendor-email`)) {
+        return json({ ok: true, plan: { vendors: [{ vendorId: "v1", vendorName: "Alpha", email: "alpha@v.test", stations: ["ST-1"], meters: 1, alreadySent: false }], vendorsWithoutEmail: [], stationsWithoutVendor: [] } });
       }
       if (p.endsWith(`/gifts/campaigns/${ID}`)) return json({ ok: true, campaign });
       if (p.endsWith("/gifts/campaigns")) return json({ ok: true, items: [campaign] });
@@ -120,6 +128,22 @@ async function main() {
     await page.getByTestId("gift-board").waitFor();
     assert.equal(await page.getByTestId("gift-dispatcher-warning").count(), 0, "no warning when the scheduler is healthy");
     assert.equal(await page.getByTestId("gift-report").count(), 0, "no report until the run ends");
+
+    // Finished campaign: the PDF opens with content, and vendors are only emailed after a preview is confirmed.
+    campaign.status = "completed";
+    await page.reload({ waitUntil: "networkidle" });
+    await page.getByTestId("gift-report").waitFor();
+    const [popup] = await Promise.all([page.waitForEvent("popup"), page.getByTestId("gift-report-pdf").click()]);
+    await popup.waitForSelector("table");
+    assert.match(await popup.locator("body").innerText(), /Christmas test report/i);
+    await popup.close();
+    await page.getByTestId("gift-vendor-email").click();
+    await page.getByTestId("gift-vendor-email-list").waitFor();
+    assert.match(await page.getByTestId("gift-vendor-email-list").innerText(), /Alpha \(alpha@v\.test\): 1 meter/);
+    assert.equal(calls.filter((c) => c.action === "vendor-email").length, 0, "nothing is sent by previewing");
+    await page.getByRole("button", { name: "Send 1 email", exact: true }).click();
+    await page.getByText("Sent 1 vendor email(s).").waitFor();
+    assert.equal(calls.filter((c) => c.action === "vendor-email").length, 1);
 
     // Pilot review: only a held or failed pilot meter can be excluded, and only with a reason.
     campaign.status = "pilot_review";

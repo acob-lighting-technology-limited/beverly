@@ -6615,16 +6615,7 @@ async function proxyCanonicalWallet(request, pathname, requestData) {
       headers,
       body: requestData.rawBody,
     });
-    const contentType = String(result.headers["content-type"] || "");
-    let body = result.body;
-    if (contentType.includes(jsonContentType)) {
-      try {
-        body = JSON.parse(result.body);
-      } catch {
-        body = { error: "wallet_backend_invalid_json", message: "Wallet backend returned invalid JSON." };
-      }
-    }
-    return { status: result.statusCode, body };
+    return walletResult(result.statusCode, result.headers, result.rawPayload ?? result.body);
   }
 
   try {
@@ -6633,21 +6624,12 @@ async function proxyCanonicalWallet(request, pathname, requestData) {
       url: `${env.walletApiBaseUrl}${pathname}${querySuffix(request.url)}`,
       headers,
       data: String(request.method || "GET").toUpperCase() === "GET" ? undefined : requestData.rawBody,
-      responseType: "text",
+      responseType: "arraybuffer",
       timeout: 20_000,
       maxRedirects: 0,
       validateStatus: () => true
     });
-    const contentType = String(response.headers["content-type"] || "");
-    let body = response.data;
-    if (contentType.includes(jsonContentType)) {
-      try {
-        body = JSON.parse(response.data);
-      } catch {
-        body = { error: "wallet_backend_invalid_json", message: "Wallet backend returned invalid JSON." };
-      }
-    }
-    return { status: response.status, body };
+    return walletResult(response.status, response.headers, response.data);
   } catch (error) {
     console.error("[wallet-backend-proxy]", error instanceof Error ? error.message : String(error));
     return {
@@ -6657,6 +6639,23 @@ async function proxyCanonicalWallet(request, pathname, requestData) {
         message: "Wallet backend is unavailable."
       }
     };
+  }
+}
+
+/**
+ * JSON from the wallet backend is re-sent as JSON. Anything else (CSV, Excel, PDF) is a file and must be passed through
+ * byte for byte: sending it with .json() wraps a CSV in quotes on one line and destroys a binary file.
+ */
+function walletResult(status, headers, payload) {
+  const contentType = String(headers["content-type"] || "");
+  const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? "");
+  if (contentType && !contentType.includes(jsonContentType)) {
+    return { status, body: bytes, file: { contentType, disposition: String(headers["content-disposition"] || "") } };
+  }
+  try {
+    return { status, body: JSON.parse(bytes.toString("utf8")) };
+  } catch {
+    return { status, body: { error: "wallet_backend_invalid_json", message: "Wallet backend returned invalid JSON." } };
   }
 }
 
@@ -6682,6 +6681,12 @@ async function handler(request, response) {
       const requestData = await readRequest(request);
       const canonicalResult = await proxyCanonicalWallet(request, pathname, requestData);
       if (canonicalResult && (canonicalResult.status < 400 || !pathname.includes('/remote-send') || canonicalResult.status >= 400)) {
+        if (canonicalResult.file) {
+          setResponseHeader(response, "Content-Type", canonicalResult.file.contentType);
+          if (canonicalResult.file.disposition) setResponseHeader(response, "Content-Disposition", canonicalResult.file.disposition);
+          response.status(canonicalResult.status).end(canonicalResult.body);
+          return;
+        }
         response.status(canonicalResult.status).json(canonicalResult.body);
         return;
       }
@@ -7226,6 +7231,7 @@ async function handler(request, response) {
 
 module.exports = handler;
 module.exports._test = {
+  walletResult,
   candidatePaths,
   sanitizeDailyMeterReadPayload,
   normalizeLivePayload,

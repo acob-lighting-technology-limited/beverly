@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ApiError, api } from '../lib/api';
-import { downloadAuthedCsv } from '../lib/export';
+import { downloadAuthedFile } from '../lib/export';
 import { FINAL_STATUSES, LIVE_STATUSES } from '../lib/gift-format';
 
 export interface GiftCampaign {
@@ -45,6 +45,13 @@ export interface Board {
 }
 
 export interface BoardQuery { status?: string; stationId?: string; search?: string; limit?: number; offset?: number }
+
+export interface VendorEmailPlan {
+    vendors: Array<{ vendorId: string; vendorName: string; email: string; stations: string[]; meters: number; alreadySent: boolean }>;
+    vendorsWithoutEmail: string[];
+    stationsWithoutVendor: Array<{ stationId: string; meters: number }>;
+}
+export interface VendorEmailResult { sent: number; skipped: number; failed: Array<{ vendorName: string; message: string }> }
 
 export interface GiftReport {
     generatedAt: string; complete: boolean;
@@ -153,9 +160,15 @@ export const useGiftStore = defineStore('gifts', {
         async fetchReport(id: string): Promise<GiftReport> {
             return (await api.get<{ report: GiftReport }>(`${BASE}/campaigns/${id}/report`)).report;
         },
-        downloadReportCsv(id: string) { return downloadAuthedCsv(`${BASE}/campaigns/${id}/report.csv`, `gift-report-${id.slice(0, 8)}`); },
+        downloadReportXlsx(id: string) { return downloadAuthedFile(`${BASE}/campaigns/${id}/report.xlsx`, `gift-report-${id.slice(0, 8)}`, 'xlsx'); },
         downloadVendorList(id: string, stationId: string) {
-            return downloadAuthedCsv(`${BASE}/campaigns/${id}/vendor-list.csv?stationId=${encodeURIComponent(stationId)}`, `gift-vendor-list-${stationId}`);
+            return downloadAuthedFile(`${BASE}/campaigns/${id}/vendor-list.xlsx?stationId=${encodeURIComponent(stationId)}`, `gift-vendor-list-${stationId}`, 'xlsx');
+        },
+        async previewVendorEmails(id: string): Promise<VendorEmailPlan> {
+            return (await api.get<{ plan: VendorEmailPlan }>(`${BASE}/campaigns/${id}/vendor-email`)).plan;
+        },
+        async sendVendorEmails(id: string): Promise<VendorEmailResult> {
+            return (await api.post<{ result: VendorEmailResult }>(`${BASE}/campaigns/${id}/vendor-email`, {})).result;
         },
         reset() { this.stopBoardPolling(); this.campaign = null; this.board = null; this.boardError = ''; this.error = ''; },
     },

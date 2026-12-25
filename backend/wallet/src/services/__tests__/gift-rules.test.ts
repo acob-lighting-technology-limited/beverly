@@ -6,7 +6,8 @@ import { energyMinorForKwh, GiftPricingError, unitsForEnergyMinor, unitsWithinTo
 import { assertTransition, canTransition, GiftStateError, retryDelayMinutes } from '../gift-state.js';
 import { classifyCandidate, dryRunHash, pickPilotMeters, type GiftCandidate } from '../gift-audience.js';
 import { renderGiftMessage, SMS_MAX_CHARS, TRANSLATIONS } from '../gift-notify.js';
-import { csvCell, toCsv } from '../gift-report.js';
+import ExcelJS from 'exceljs';
+import { buildCampaignWorkbook, buildVendorWorkbook } from '../gift-workbook.js';
 
 const candidate = (over: Partial<GiftCandidate> = {}): GiftCandidate => ({
     meterId: 'M1', customerId: 'C1', customerName: 'Ada Obi', stationId: 'S1', tariffId: 'T1', oemKey: null, oemInstallationId: null,
@@ -105,21 +106,32 @@ describe('gift messages', () => {
     it('keeps SMS inside the cap', () => expect(SMS_MAX_CHARS).toBe(320));
 });
 
-describe('gift report CSV', () => {
-    it('neutralises spreadsheet formulas and escapes quotes, commas and newlines', () => {
-        expect(csvCell('=SUM(A1)')).toBe("'=SUM(A1)");
-        expect(csvCell('+1')).toBe("'+1");
-        expect(csvCell('-2')).toBe("'-2");
-        expect(csvCell('@x')).toBe("'@x");
-        expect(csvCell('a,b')).toBe('"a,b"');
-        expect(csvCell('say "hi"')).toBe('"say ""hi"""');
-        expect(csvCell(null)).toBe('');
-        expect(csvCell(0)).toBe('0');
+describe('gift Excel files', () => {
+    const row = (over: Record<string, unknown>) => ({ meterId: '04700000001', customerName: 'Ada Obi', stationId: 'S1', status: 'delivered', pilot: false, dispatchedAt: '2026-12-24T18:53:00Z', deliveredAt: '2026-12-24T18:56:00Z', kwh: 5, receipt: '39026', attempts: 1, note: null, sms: 'not_sent', email: 'not_sent', ...over });
+    const report: any = {
+        generatedAt: '2026-12-25T06:00:00Z',
+        campaign: { name: 'Christmas 2026', occasion: 'Christmas', status: 'completed', kwhPerMeter: 5, startedAt: null, finishedAt: null },
+        recipients: [row({}), row({ meterId: 'M2', customerName: '=HYPERLINK("x")', status: 'review', note: 'remote_send_failed: Meter rejected the token.' }), row({ meterId: 'M3', customerName: null, stationId: 'S2' })],
+    };
+    const read = async (file: Buffer) => { const book = new ExcelJS.Workbook(); await book.xlsx.load(file as any); return book; };
+    const text = (sheet: ExcelJS.Worksheet) => { const out: string[] = []; sheet.eachRow((r) => out.push((r.values as unknown[]).slice(1).join('|'))); return out; };
+
+    it('lists only credited meters at the chosen station for a vendor, with meter numbers kept as text', async () => {
+        const sheet = (await read(await buildVendorWorkbook(report, ['S1']))).getWorksheet('Gifted meters')!;
+        const lines = text(sheet);
+        expect(lines.join('\n')).toContain('Christmas 2026: meters that received a gift');
+        expect(lines.some((l) => l.startsWith('S/N|Customer|Meter number|Station|kWh received|Date credited'))).toBe(true);
+        expect(lines.some((l) => l.startsWith('1|Ada Obi|04700000001|S1|5|24 Dec 2026, 19:56'))).toBe(true);
+        expect(lines.join('\n')).not.toMatch(/M2|M3/);
     });
-    it('writes a header and one line per recipient, naming unknown customers honestly', () => {
-        const csv = toCsv([{ meterId: 'M1', customerName: null, stationId: 'S1', status: 'delivered', pilot: true, dispatchedAt: null, deliveredAt: null, kwh: 5, receipt: 'task:9', attempts: 1, note: null, sms: 'sent', email: 'not_sent' }]);
-        const [header, line] = csv.trim().split('\r\n');
-        expect(header).toContain('Meter,Customer,Station,Status');
-        expect(line).toContain('M1,Name unknown,S1,delivered,yes');
+    it('reports every meter with a readable status and reason, never as a formula', async () => {
+        const book = await read(await buildCampaignWorkbook(report));
+        const sheet = book.getWorksheet('All meters')!;
+        const lines = text(sheet).join('\n');
+        expect(lines).toContain('Needs review');
+        expect(lines).toContain('Remote send failed: Meter rejected the token.');
+        expect(lines).toContain('Name not on file');
+        sheet.eachRow((r) => r.eachCell((c) => expect(c.type).not.toBe(ExcelJS.ValueType.Formula)));
+        expect(text(book.getWorksheet('By station')!)).toEqual(['Station|Meters|Delivered|Needs review|Failed|Excluded|kWh delivered', 'S1|2|1|1|0|0|5', 'S2|1|1|0|0|0|5']);
     });
 });
