@@ -15,6 +15,7 @@ export const GIFT_ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
     'GET /campaigns/:id/events': 'gift.campaigns.view',
     'GET /campaigns/:id/report': 'gift.reports.export',
     'GET /campaigns/:id/report.xlsx': 'gift.reports.export',
+    'GET /campaigns/:id/report.pdf': 'gift.reports.export',
     'GET /campaigns/:id/vendor-list.xlsx': 'gift.reports.export',
     'GET /campaigns/:id/vendor-email': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/vendor-email': 'gift.campaigns.dispatch',

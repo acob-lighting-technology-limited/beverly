@@ -130,7 +130,7 @@ function escapeHtml(value: unknown): string {
  * Open a print-ready window styled as a Beverly report. The browser's
  * "Save as PDF" target produces the PDF — no third-party dependency.
  */
-export function openPrintWindow(): Window {
+function openPrintWindow(): Window {
     // Not 'noopener' in the feature string: that makes window.open return null, so nothing was ever written. The opener
     // link is cut by hand instead.
     const win = window.open('', '_blank', 'width=900,height=1000');
@@ -139,10 +139,9 @@ export function openPrintWindow(): Window {
     return win;
 }
 
-/** Pass a window from openPrintWindow() when the data is fetched after the click, so the pop-up is not blocked. */
-export function printPdf(doc: PdfDoc, target?: Window): void {
+export function printPdf(doc: PdfDoc): void {
     const { theme, logoUrl } = resolveWalletPrintBranding();
-    const win = target ?? openPrintWindow();
+    const win = openPrintWindow();
 
     const metaHtml = (doc.meta ?? [])
         .map((m) => `<div class="meta"><span>${escapeHtml(m.label)}</span><strong>${escapeHtml(m.value)}</strong></div>`)

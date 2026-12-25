@@ -160,6 +160,7 @@ export const useGiftStore = defineStore('gifts', {
         async fetchReport(id: string): Promise<GiftReport> {
             return (await api.get<{ report: GiftReport }>(`${BASE}/campaigns/${id}/report`)).report;
         },
+        downloadReportPdf(id: string) { return downloadAuthedFile(`${BASE}/campaigns/${id}/report.pdf`, `gift-report-${id.slice(0, 8)}`, 'pdf'); },
         downloadReportXlsx(id: string) { return downloadAuthedFile(`${BASE}/campaigns/${id}/report.xlsx`, `gift-report-${id.slice(0, 8)}`, 'xlsx'); },
         downloadVendorList(id: string, stationId: string) {
             return downloadAuthedFile(`${BASE}/campaigns/${id}/vendor-list.xlsx?stationId=${encodeURIComponent(stationId)}`, `gift-vendor-list-${stationId}`, 'xlsx');

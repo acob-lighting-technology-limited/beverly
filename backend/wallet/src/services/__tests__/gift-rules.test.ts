@@ -7,6 +7,8 @@ import { assertTransition, canTransition, GiftStateError, retryDelayMinutes } fr
 import { classifyCandidate, dryRunHash, pickPilotMeters, type GiftCandidate } from '../gift-audience.js';
 import { renderGiftMessage, SMS_MAX_CHARS, TRANSLATIONS } from '../gift-notify.js';
 import ExcelJS from 'exceljs';
+import { PDFDocument } from 'pdf-lib';
+import { buildCampaignPdf } from '../gift-pdf.js';
 import { buildCampaignWorkbook, buildVendorWorkbook } from '../gift-workbook.js';
 
 const candidate = (over: Partial<GiftCandidate> = {}): GiftCandidate => ({
@@ -123,6 +125,12 @@ describe('gift Excel files', () => {
         expect(lines.some((l) => l.startsWith('S/N|Customer|Meter number|Station|kWh received|Date credited'))).toBe(true);
         expect(lines.some((l) => l.startsWith('1|Ada Obi|04700000001|S1|5|24 Dec 2026, 19:56'))).toBe(true);
         expect(lines.join('\n')).not.toMatch(/M2|M3/);
+    });
+    it('builds a PDF that pages long lists and survives characters the font cannot draw', async () => {
+        const many = Array.from({ length: 80 }, (_v, i) => row({ meterId: `M${i}`, customerName: 'Ọlá Adébáyọ̀ ₦ 名' }));
+        const file = await buildCampaignPdf({ ...report, complete: true, reconciliation: { balanced: true }, recipients: many });
+        expect(file.subarray(0, 5).toString()).toBe('%PDF-');
+        expect((await PDFDocument.load(file)).getPageCount()).toBeGreaterThan(2);
     });
     it('reports every meter with a readable status and reason, never as a formula', async () => {
         const book = await read(await buildCampaignWorkbook(report));
