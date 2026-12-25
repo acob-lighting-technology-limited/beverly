@@ -250,14 +250,18 @@ describe('gift dispatch', () => {
             const names = h.rpcCalls.map((c) => c.name);
             expect(names[0]).toBe('try_acquire_gift_dispatch_lease');
             expect(names.at(-1)).toBe('release_gift_dispatch_lease');
-            expect(h.rpcCalls.at(-1).args).toEqual({ p_holder: 'lease-1' });
+            expect(h.rpcCalls.at(-1).args).toEqual({ p_holder: 'lease-1', p_error: null });
         });
 
-        it('releases the lease even when the tick throws', async () => {
+        it('releases the lease and records the error when the tick throws', async () => {
             h.rpcCalls = [];
             h.campaign = null;                    // the campaign query yields [null], which the tick cannot read
-            await runGiftDispatchCron().catch(() => undefined);
-            expect(h.rpcCalls.at(-1).name).toBe('release_gift_dispatch_lease');
+            await expect(runGiftDispatchCron()).rejects.toThrow();
+            const release = h.rpcCalls.at(-1);
+            expect(release.name).toBe('release_gift_dispatch_lease');
+            expect(release.args.p_holder).toBe('lease-1');
+            expect(typeof release.args.p_error).toBe('string');
+            expect(release.args.p_error.length).toBeGreaterThan(0);
         });
     });
 });

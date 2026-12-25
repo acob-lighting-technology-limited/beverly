@@ -86,6 +86,8 @@ export const mutationRoutePolicies: readonly RoutePolicy[] = [
     post('/api/v1/gifts/campaigns/:id/pilot/start', { money: true }), post('/api/v1/gifts/campaigns/:id/pilot/retry', { money: true }),
     post('/api/v1/gifts/campaigns/:id/pilot/release', { money: true }), post('/api/v1/gifts/campaigns/:id/resume', { money: true }),
     post('/api/v1/gifts/campaigns/:id/pause'), post('/api/v1/gifts/campaigns/:id/kill'),
+    // Excluding a stuck pilot meter sends nothing, so it is not a money route; releasing the run afterwards is.
+    post('/api/v1/gifts/campaigns/:id/pilot/exclude'),
     // Beverly AI — chat completions, audio transcription (no money writes)
     post('/api/v1/acobot/chat'), post('/api/v1/acobot/transcribe'),
 ];

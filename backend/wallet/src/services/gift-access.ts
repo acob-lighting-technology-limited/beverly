@@ -25,6 +25,7 @@ export const GIFT_ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
     'POST /campaigns/:id/pilot/start': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/pilot/retry': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/pilot/release': 'gift.campaigns.dispatch',
+    'POST /campaigns/:id/pilot/exclude': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/pause': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/resume': 'gift.campaigns.dispatch',
     'POST /campaigns/:id/kill': 'gift.campaigns.dispatch',

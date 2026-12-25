@@ -47,6 +47,7 @@ export const LIVE_STATUSES: readonly string[] = ['pilot_running', 'pilot_review'
 export const FINAL_STATUSES: readonly string[] = ['completed', 'cancelled', 'killed', 'rejected'];
 
 const EXCLUSION_TEXT: Record<string, string> = {
+    staff_excluded: 'Excluded by staff',
     no_station: 'No station on record',
     no_tariff: 'No tariff on record',
     tariff_unpriced: 'Tariff has no price',
@@ -96,6 +97,30 @@ export function formatEta(minutes: number | null | undefined): string {
     if (minutes < 60) return `About ${minutes} min`;
     const h = Math.floor(minutes / 60);
     return `About ${h} h ${minutes % 60} min`;
+}
+
+export type DispatcherState = 'ok' | 'error' | 'not_installed' | 'never_run' | 'stale';
+/** A cron run is due every minute; three minutes of silence means the scheduler is not driving dispatch. */
+export const DISPATCHER_STALE_SECONDS = 180;
+
+export interface DispatcherLike { installed: boolean; lastRunAt: string | null; lastError: string | null; ageSeconds: number | null }
+
+export function dispatcherState(d: DispatcherLike | null | undefined): DispatcherState {
+    if (!d) return 'ok'; // an older server that does not report it: say nothing rather than guess
+    if (!d.installed) return 'not_installed';
+    if (d.lastError) return 'error';
+    if (!d.lastRunAt) return 'never_run';
+    return (d.ageSeconds ?? Infinity) > DISPATCHER_STALE_SECONDS ? 'stale' : 'ok';
+}
+
+export function dispatcherMessage(d: DispatcherLike | null | undefined): string {
+    switch (dispatcherState(d)) {
+        case 'not_installed': return 'Sending is waiting for the scheduler, which is not set up on this database yet (the gift dispatch migration has not been applied).';
+        case 'never_run': return 'Sending is waiting for the scheduler. It has not run once yet. Check that the cron job is scheduled and its secrets are set.';
+        case 'stale': return `Sending has stalled: the scheduler last ran ${Math.round((d!.ageSeconds ?? 0) / 60)} min ago. It should run every minute.`;
+        case 'error': return `The scheduler is running but its last run failed: ${d!.lastError}`;
+        default: return '';
+    }
 }
 
 /** Share of recipients in a status, as a whole-number percentage for a progress bar. */

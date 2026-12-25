@@ -31,7 +31,10 @@ export interface BoardRecipient {
     last_error: string | null; exclusion_reason: string | null; sms_status: string; email_status: string; provider_receipt_ref: string | null;
 }
 
+export interface DispatcherHealth { installed: boolean; lastRunAt: string | null; lastError: string | null; ageSeconds: number | null }
+
 export interface Board {
+    dispatcher?: DispatcherHealth;
     campaign: { id: string; name: string; occasion: string; status: string; kwhPerMeter: number | string; maxTotalKwh: number | string | null; notifyMode: string; scheduledAt: string | null; startedAt: string | null; finishedAt: string | null; pilotReleasedAt: string | null };
     analytics: {
         total: number; counts: Record<string, number>; byStation: Record<string, Record<string, number>>; kwhDelivered: number;
@@ -100,7 +103,7 @@ export const useGiftStore = defineStore('gifts', {
             return res.campaign;
         },
         /** Runs one lifecycle step, then reloads the campaign. Errors are rethrown for the caller to show. */
-        async act(id: string, step: 'dry-run' | 'submit' | 'approve' | 'reject' | 'cancel' | 'pilot/start' | 'pilot/retry' | 'pilot/release' | 'pause' | 'resume' | 'kill', body?: Record<string, unknown>) {
+        async act(id: string, step: 'dry-run' | 'submit' | 'approve' | 'reject' | 'cancel' | 'pilot/start' | 'pilot/retry' | 'pilot/exclude' | 'pilot/release' | 'pause' | 'resume' | 'kill', body?: Record<string, unknown>) {
             this.busy = true;
             try {
                 const res = await api.post<{ campaign?: GiftCampaign }>(`${BASE}/campaigns/${id}/${step}`, body ?? {});

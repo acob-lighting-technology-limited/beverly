@@ -10,6 +10,7 @@
       <div v-if="notice" class="bw-success-banner" role="status" data-testid="gift-notice">{{ notice }}</div>
       <div v-if="actionError" class="bw-error-banner" role="alert" data-testid="gift-action-error">{{ actionError }}</div>
       <div v-if="gifts.boardError" class="bw-error-banner" role="alert">Live updates are failing, retrying: {{ gifts.boardError }}</div>
+      <div v-if="dispatcherWarning" class="bw-error-banner" role="alert" data-testid="gift-dispatcher-warning">{{ dispatcherWarning }}</div>
 
       <header class="gift-head">
         <div>
@@ -88,7 +89,7 @@
         </div>
         <div class="bw-table-wrapper">
           <table class="bw-table" data-testid="gift-recipients">
-            <thead><tr><th>Customer</th><th>Meter</th><th>Station</th><th>Status</th><th>Dispatched</th><th>kWh</th><th>Note</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Meter</th><th>Station</th><th>Status</th><th>Dispatched</th><th>kWh</th><th>Note</th><th v-if="canExcludeAny"><span class="bw-sr-only">Actions</span></th></tr></thead>
             <tbody>
               <tr v-for="r in board.recipients.items" :key="r.id">
                 <td>{{ r.customer_name || 'Name not on file' }}<span v-if="r.is_pilot" class="bw-badge bw-badge-info gift-pilot">Pilot</span></td>
@@ -98,8 +99,11 @@
                 <td class="bw-text-sm">{{ formatWhen(r.delivered_at || r.dispatched_at) }}</td>
                 <td>{{ formatKwh(r.units_kwh) }}</td>
                 <td class="bw-text-sm">{{ reasonLabel(r.exclusion_reason || r.last_error) }}</td>
+                <td v-if="canExcludeAny">
+                  <button v-if="canExclude(r)" type="button" class="bw-btn bw-btn-sm bw-btn-danger" :data-testid="`gift-exclude-${r.meter_id}`" @click="askExclude(r)">Exclude</button>
+                </td>
               </tr>
-              <tr v-if="!board.recipients.items.length"><td colspan="7" class="bw-empty">No meters match.</td></tr>
+              <tr v-if="!board.recipients.items.length"><td :colspan="canExcludeAny ? 8 : 7" class="bw-empty">No meters match.</td></tr>
             </tbody>
           </table>
         </div>
@@ -148,7 +152,7 @@ import { printPdf } from '../lib/export';
 import { giftErrorMessage, useGiftStore, type DryRunSummary, type GiftReport } from '../stores/gifts';
 import { useStaffAuthStore } from '../stores/auth';
 import {
-  campaignStatusLabel, campaignStatusTone, formatEta, formatKwh, formatWhen, reasonLabel, recipientStatusLabel, recipientStatusTone,
+  campaignStatusLabel, campaignStatusTone, dispatcherMessage, dispatcherState, formatEta, formatKwh, formatWhen, reasonLabel, recipientStatusLabel, recipientStatusTone,
 } from '../lib/gift-format';
 
 type Step = Parameters<ReturnType<typeof useGiftStore>['act']>[1];
@@ -163,6 +167,7 @@ const loadError = ref('');
 const actionError = ref(String(route.query.dryRunError ?? ''));
 const notice = ref('');
 const confirm = ref<Confirm | null>(null);
+const excludeTarget = ref<{ id: string; meter: string } | null>(null);
 const reason = ref('');
 const manualText = ref('');
 const search = ref('');
@@ -190,9 +195,30 @@ const rebuildNeedsList = computed(() => campaign.value?.audience_source === 'man
 const PRE_DISPATCH = ['draft', 'dry_run_ready', 'pending_approval', 'approved', 'rejected'];
 const showBoard = computed(() => Boolean(campaign.value && (!PRE_DISPATCH.includes(campaign.value.status))));
 const reportReady = computed(() => Boolean(campaign.value && ['completed', 'killed', 'cancelled'].includes(campaign.value.status) && (board.value?.analytics.total ?? 0) > 0));
+// Only worth saying while something is meant to be sending.
+const dispatcherWarning = computed(() => {
+  const status = campaign.value?.status;
+  if (!status || !['pilot_running', 'running'].includes(status)) return '';
+  if ((board.value?.analytics.counts.delivered ?? 0) > 0 && dispatcherState(board.value?.dispatcher) === 'ok') return '';
+  return dispatcherMessage(board.value?.dispatcher);
+});
 const waiting = computed(() => (board.value?.analytics.counts.queued ?? 0) + (board.value?.analytics.counts.claimed ?? 0) + (board.value?.analytics.counts.sending ?? 0));
 const stationKeys = computed(() => Object.keys(board.value?.analytics.byStation ?? {}).filter((s) => s !== 'unknown').sort());
 const refreshedText = computed(() => gifts.boardUpdatedAt ? `${Math.max(0, Math.round((now.value - gifts.boardUpdatedAt) / 1000))} s ago` : 'not yet');
+
+// A pilot meter that failed or is held can be taken out so it does not block the full run. Nothing is sent.
+const canExcludeAny = computed(() => can('gift.campaigns.dispatch') && campaign.value?.status === 'pilot_review');
+function canExclude(r: { is_pilot: boolean; status: string }) {
+  return canExcludeAny.value && r.is_pilot && ['review', 'failed'].includes(r.status);
+}
+function askExclude(r: { id: string; meter_id: string; status: string }) {
+  excludeTarget.value = { id: r.id, meter: r.meter_id };
+  ask('pilot/exclude', `Exclude meter ${r.meter_id}?`,
+    r.status === 'review'
+      ? 'This meter was held for review, so its outcome was not confirmed. Check the meter before you exclude it. It will get no gift from this campaign and will no longer block the full run.'
+      : 'This meter will get no gift from this campaign and will no longer block the full run.',
+    'Exclude meter', 'danger', true);
+}
 
 function ask(step: Step, title: string, description: string, label: string, tone: 'brand' | 'danger' = 'brand', needsReason = false) {
   reason.value = ''; confirm.value = { title, description, label, tone, needsReason, step };
@@ -215,7 +241,7 @@ const actions = computed(() => {
   if (create && ['draft', 'dry_run_ready', 'pending_approval', 'approved'].includes(s)) out.push({ key: 'cancel', label: 'Cancel campaign', run: () => ask('cancel', 'Cancel this campaign?', 'Nothing has been sent. This cannot be undone.', 'Cancel campaign', 'danger') });
   if (dispatch && s === 'approved') out.push({ key: 'pilot-start', label: `Start pilot (${campaign.value?.pilot_size} meters)`, tone: 'primary', run: () => ask('pilot/start', 'Start the pilot?', `This sends real tokens to ${campaign.value?.pilot_size} meters. Check them before releasing the full run.`, 'Start pilot') });
   if (dispatch && s === 'pilot_review') {
-    out.push({ key: 'pilot-release', label: 'Release full run', tone: 'primary', run: () => ask('pilot/release', 'Release the full run?', 'Every pilot meter was delivered. This starts sending to all remaining meters.', 'Release') });
+    out.push({ key: 'pilot-release', label: 'Release full run', tone: 'primary', run: () => ask('pilot/release', 'Release the full run?', 'Every pilot meter was delivered or excluded. This starts sending to all remaining meters.', 'Release') });
     out.push({ key: 'pilot-retry', label: 'Retry pilot', run: () => ask('pilot/retry', 'Retry the pilot?', 'Pilot meters that failed will be tried again.', 'Retry') });
   }
   if (dispatch && ['pilot_running', 'scheduled', 'running'].includes(s)) out.push({ key: 'pause', label: 'Pause', run: () => void step('pause', {}, 'Paused.') });
@@ -234,7 +260,8 @@ async function runConfirmed() {
   const body: Record<string, unknown> = {};
   if (c.step === 'approve') body.reviewedHash = campaign.value?.dry_run_hash;
   if (c.needsReason) body.reason = reason.value.trim();
-  const labels: Record<string, string> = { approve: 'Approved.', reject: 'Rejected.', cancel: 'Cancelled.', 'pilot/start': 'Pilot started.', 'pilot/retry': 'Pilot retry started.', 'pilot/release': 'Full run released.', resume: 'Resumed.', kill: 'Campaign stopped.' };
+  if (c.step === 'pilot/exclude') body.recipientId = excludeTarget.value?.id;
+  const labels: Record<string, string> = { approve: 'Approved.', reject: 'Rejected.', cancel: 'Cancelled.', 'pilot/start': 'Pilot started.', 'pilot/retry': 'Pilot retry started.', 'pilot/exclude': 'Meter excluded.', 'pilot/release': 'Full run released.', resume: 'Resumed.', kill: 'Campaign stopped.' };
   confirm.value = null;
   await step(c.step, body, labels[c.step] ?? 'Done.');
 }

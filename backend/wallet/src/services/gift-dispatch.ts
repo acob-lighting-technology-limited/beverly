@@ -231,11 +231,16 @@ export async function runGiftDispatchCron(): Promise<{ skipped: boolean; campaig
     const { data: holder, error } = await adminClient.rpc('try_acquire_gift_dispatch_lease', { p_seconds: GIFT_LEASE_SECONDS });
     if (error) throw new Error(`gift lease failed: ${error.message}`);
     if (!holder) return { skipped: true, campaigns: 0, processed: 0 };
+    // The outcome is written to the lease row so the live board can show "dispatcher last ran ..." or the last error.
+    let failure: string | null = null;
     try {
         const result = await runGiftDispatchTick(new Date(), { deadlineAt: Date.now() + GIFT_CRON_BUDGET_MS });
         await deliverQueuedGiftNotices();
         return { skipped: false, ...result };
+    } catch (error) {
+        failure = error instanceof Error ? error.message : String(error);
+        throw error;
     } finally {
-        await adminClient.rpc('release_gift_dispatch_lease', { p_holder: holder }).then(() => undefined, () => undefined);
+        await adminClient.rpc('release_gift_dispatch_lease', { p_holder: holder, p_error: failure }).then(() => undefined, () => undefined);
     }
 }
