@@ -6,6 +6,7 @@
  *   GET  /campaigns/:id/board              live dispatch board: counts, per-station progress, recipients (poll every 2-3s)
  *   GET  /campaigns/:id/events?after=      append-only event stream since an id
  *   GET  /campaigns/:id/report[.csv]       report data / CSV for the branded report
+ *   GET  /campaigns/:id/report.pdf         the branded report as a file
  *   GET  /campaigns/:id/vendor-list.xlsx   per-station list vendors use to tell customers (?stationId=)
  *   GET  /campaigns/:id/vendor-email       who would be emailed which list
  *   POST /campaigns/:id/vendor-email       email each vendor the gifted meters at their stations
@@ -24,6 +25,7 @@ import {
     submitForApproval, type GiftActor,
 } from '../services/gift-campaigns.js';
 import { buildGiftReport, recordReportExport } from '../services/gift-report.js';
+import { buildCampaignPdf } from '../services/gift-pdf.js';
 import { buildCampaignWorkbook, buildVendorWorkbook } from '../services/gift-workbook.js';
 import { previewVendorEmails, sendVendorEmails } from '../services/gift-vendor-email.js';
 import { listStationDirectory } from '../services/token-engine.js';
@@ -63,6 +65,13 @@ const route: FastifyPluginAsync = async (fastify) => {
         const report = await buildGiftReport(idOf(req));
         await recordReportExport(idOf(req), actorOf(req), 'report');
         return { ok: true, report };
+    }));
+    fastify.get('/campaigns/:id/report.pdf', handle(async (req, reply) => {
+        const report = await buildGiftReport(idOf(req));
+        await recordReportExport(idOf(req), actorOf(req), 'report');
+        return reply.header('Content-Type', 'application/pdf')
+            .header('Content-Disposition', `attachment; filename="gift-report-${report.campaign.id}.pdf"`)
+            .send(await buildCampaignPdf(report));
     }));
     const sendXlsx = (reply: FastifyReply, filename: string, file: Buffer) => reply
         .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

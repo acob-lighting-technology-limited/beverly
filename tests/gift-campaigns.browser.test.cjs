@@ -63,6 +63,7 @@ async function main() {
           analytics: { total: 2, counts: { delivered: 1, review: 1 }, byStation: { "ST-1": { delivered: 1, review: 1 } }, kwhDelivered: 5, lastDeliveredAt: "2026-12-22T11:00:20Z", deliveredPercent: 50, perMinute: 1, etaMinutes: 3, failureReasons: { meter_offline: 1 } },
           recipients: { items: recipients, total: 2, limit: 25, offset: 0 }, lastEventId: 4 });
       }
+      if (p.endsWith(`/gifts/campaigns/${ID}/report.pdf`)) return route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.7 synthetic" });
       if (p.endsWith(`/gifts/campaigns/${ID}/report`)) {
         return json({ ok: true, report: { generatedAt: "2026-12-22T12:00:00Z", complete: true, campaign: {}, stations: {}, recipients: [], reconciliation: { statusCountsTotal: 0, recipientsSaved: 0, balanced: true },
           summary: { recipients: 2, excluded: 0, delivered: 1, review: 1, kwhDelivered: 5, firstDeliveredAt: null, lastDeliveredAt: null, sms: { sent: 0, failed: 0, noContact: 0 }, email: { sent: 0, failed: 0, noContact: 0 } } } });
@@ -133,10 +134,11 @@ async function main() {
     campaign.status = "completed";
     await page.reload({ waitUntil: "networkidle" });
     await page.getByTestId("gift-report").waitFor();
-    const [popup] = await Promise.all([page.waitForEvent("popup"), page.getByTestId("gift-report-pdf").click()]);
-    await popup.waitForSelector("table");
-    assert.match(await popup.locator("body").innerText(), /Christmas test report/i);
-    await popup.close();
+    let popups = 0;
+    page.on("popup", () => { popups += 1; });
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("gift-report-pdf").click()]);
+    assert.match(download.suggestedFilename(), /^gift-report-.*\.pdf$/);
+    assert.equal(popups, 0, "the report downloads without a pop-up");
     await page.getByTestId("gift-vendor-email").click();
     await page.getByTestId("gift-vendor-email-list").waitFor();
     assert.match(await page.getByTestId("gift-vendor-email-list").innerText(), /Alpha \(alpha@v\.test\): 1 meter/);

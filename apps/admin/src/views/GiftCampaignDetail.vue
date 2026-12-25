@@ -161,7 +161,6 @@ import AppShell from '../components/AppShell.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import WalletTablePagination from '@beverly/tokens/WalletTablePagination.vue';
 import { naira } from '../lib/api';
-import { openPrintWindow, printPdf } from '../lib/export';
 import { giftErrorMessage, useGiftStore, type DryRunSummary, type GiftReport, type VendorEmailPlan } from '../stores/gifts';
 import { useStaffAuthStore } from '../stores/auth';
 import {
@@ -328,30 +327,12 @@ function syncPolling() {
 }
 
 async function downloadPdf() {
-  reportLoading.value = true; actionError.value = '';
-  let win: Window | undefined;
+  reportLoading.value = true; actionError.value = ''; notice.value = '';
   try {
-    win = openPrintWindow(); // opened on the click itself; after the fetch a browser may block it
-    report.value = await gifts.fetchReport(id);
-    const r = report.value; const s = r.summary;
-    printPdf({
-      title: `${campaign.value?.name ?? 'Gift campaign'} report`,
-      subtitle: campaign.value?.occasion,
-      meta: [
-        { label: 'Delivered', value: `${s.delivered} of ${s.recipients}` },
-        { label: 'kWh delivered', value: formatKwh(s.kwhDelivered) },
-        { label: 'Needs review', value: String(s.review) },
-        { label: 'First delivery', value: formatWhen(s.firstDeliveredAt) },
-        { label: 'Last delivery', value: formatWhen(s.lastDeliveredAt) },
-        { label: 'Balanced', value: r.reconciliation.balanced ? 'Yes' : 'No' },
-      ],
-      tables: [
-        { title: 'By station', columns: ['Station', 'Meters', 'Delivered', 'Failed', 'Needs review', 'Excluded', 'kWh'], rows: Object.entries(r.stations).map(([st, v]) => [st, v.meters, v.delivered, v.failed, v.review, v.excluded, v.kwh]) },
-        { title: 'Notices', columns: ['Channel', 'Sent', 'Failed', 'No contact'], rows: [['SMS', s.sms.sent, s.sms.failed, s.sms.noContact], ['Email', s.email.sent, s.email.failed, s.email.noContact]] },
-        { title: 'Meters', columns: ['Customer', 'Meter', 'Station', 'Status', 'Delivered at', 'kWh'], rows: r.recipients.map((x) => [x.customerName ?? '', x.meterId, x.stationId ?? '', x.status, x.deliveredAt ?? '', x.kwh ?? '']) },
-      ],
-    }, win);
-  } catch (e) { win?.close(); actionError.value = giftErrorMessage(e); }
+    report.value = await gifts.fetchReport(id); // drives the "does not balance" warning above the buttons
+    await gifts.downloadReportPdf(id);
+    notice.value = 'Report downloaded.';
+  } catch (e) { actionError.value = giftErrorMessage(e); }
   finally { reportLoading.value = false; }
 }
 

@@ -25,6 +25,7 @@ const NOTICE_LABEL: Record<string, string> = {
 const lagos = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 export const lagosTime = (iso: string | null | undefined): string => (iso ? lagos.format(new Date(iso)) : '');
 
+export const statusLabel = (status: string) => STATUS_LABEL[status] ?? status;
 const words = (code: string | null) => {
     const text = String(code ?? '').replace(/^([a-z_]+):\s*/, (_m, c: string) => `${c.replace(/_/g, ' ')}: `).replace(/_/g, ' ').trim();
     return text ? text[0]!.toUpperCase() + text.slice(1) : '';
