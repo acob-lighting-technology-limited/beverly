@@ -26,7 +26,7 @@ assert.match(scheduler, /in\('status',\s*\['created',\s*'hold_active',\s*'pendin
 assert.match(adminRoutes, /POST \/purchases\/:id\/release-hold/);
 assert.match(adminRoutes, /POST \/purchases\/:id\/retry-vend/);
 assert.match(adminRoutes, /releaseHold\(po\.hold_id\)/);
-assert.match(adminRoutes, /generateTokenOnce/);
+assert.match(read('backend/wallet/src/routes/admin-vend-retry.ts'), /generateTokenOnce/);
 
 // 4. Vending UI must include 3-dot WalletRowActions menu and Actions header
 assert.match(vendingVue, /Actions<\/th>/);
