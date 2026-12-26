@@ -4,6 +4,7 @@
  * The request is recorded before it is sent. If the meter system may have issued a token and the reply was
  * lost, the record stays locked: nothing asks again until staff confirm that no token exists.
  */
+import { adminClient } from '../db/supabase.js';
 import { abandonWalletIdempotency, claimWalletIdempotency, completeWalletIdempotency } from './idempotency.js';
 import { generateCreditToken, TokenEngineError, type GenerateTokenInput, type GenerateTokenResult } from './token-engine.js';
 
@@ -19,6 +20,18 @@ function unknownResult(reference: string) {
         `A token may already exist for ${reference}. Check the meter system's token records before asking again.`,
         TOKEN_RESULT_UNKNOWN,
     );
+}
+
+/**
+ * Staff confirmed that the meter system holds no token for this order. Unlocks one new request.
+ * A stored token is never discarded.
+ */
+export async function releaseTokenRequest(reference: string): Promise<void> {
+    await abandonWalletIdempotency(SCOPE, reference, reference);
+    // Clears an older failure reason that would otherwise lock the order again.
+    const { error } = await adminClient.from('purchase_orders')
+        .update({ failure_reason: 'staff_confirmed_no_token' }).eq('id', reference).is('token', null);
+    if (error) throw new Error(error.message);
 }
 
 export async function generateTokenOnce(

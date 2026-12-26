@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { adminClient } from '../db/supabase.js';
 import { logAction } from '../services/audit.js';
 import { assertClientIdempotencyKey } from '../services/idempotency.js';
+import { releaseTokenRequest } from '../services/token-once.js';
 import { processPaystackChargeSuccess } from '../services/payment-webhooks.js';
 
 function requireIdempotencyKey(req: FastifyRequest, reply: FastifyReply): string | null {
@@ -114,6 +115,22 @@ const adminPaymentRecoveryRoutes: FastifyPluginAsync = async (fastify) => {
         if (error) throw error;
         if (!payment) {
             return reply.code(404).send({ error: 'payment_not_reviewable', message: 'Payment is not awaiting fulfillment review.' });
+        }
+        // Staff checked the meter system and found no token, so one new request is allowed.
+        if ((req.body as { confirmedNoTokenIssued?: unknown } | null)?.confirmedNoTokenIssued === true) {
+            const orderId = String((payment as any).metadata?.purchase_order_id ?? '');
+            if (!orderId) return reply.code(409).send({ error: 'no_purchase_order', message: 'This payment has no purchase order.' });
+            await releaseTokenRequest(orderId);
+            await logAction({
+                actorUserId: req.actor!.userId,
+                actorType: 'staff',
+                action: 'vending.token_request.released',
+                targetType: 'purchase_order',
+                targetId: orderId,
+                metadata: { paymentId: id },
+                ip: req.ip,
+                userAgent: req.headers['user-agent'] as string | undefined,
+            });
         }
         const result = await processPaystackChargeSuccess((payment as any).gateway_reference, 'scheduler');
         await logAction({

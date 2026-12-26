@@ -337,16 +337,20 @@ async function doRefund() {
 const retryBusy = ref(false);
 const releaseBusy = ref(false);
 
-async function doRetryVend() {
+// Set when a retry is blocked because a token may already exist.
+const releaseTarget = ref<string | null>(null);
+
+async function doRetryVend(confirmedNoTokenIssued = false) {
     if (!detail.value) return;
     retryBusy.value = true;
     banner.value = null;
     try {
-        const res = await api.post<any>(`/api/v1/admin/purchases/${detail.value.purchase.id}/retry-vend`);
+        const res = await api.post<any>(`/api/v1/admin/purchases/${detail.value.purchase.id}/retry-vend`, { confirmedNoTokenIssued });
         banner.value = { tone: 'success', text: res.message || 'Token generated and purchase completed.' };
         await openDetail(detail.value.purchase);
         await loadList(true);
     } catch (e: any) {
+        if (e instanceof ApiError && e.code === 'token_result_unknown') releaseTarget.value = detail.value.purchase.id;
         const msg = e instanceof ApiError ? `${e.message} (${e.code})` : e?.message ?? 'Retry vending failed.';
         banner.value = { tone: 'error', text: msg };
     } finally { retryBusy.value = false; }
@@ -752,7 +756,7 @@ watch([fStatus, fActorType], () => loadList());
                   v-if="['hold_active', 'dispatching'].includes(detail.purchase.status)"
                   class="bw-btn primary"
                   :disabled="retryBusy"
-                  @click="doRetryVend"
+                  @click="doRetryVend()"
                 >{{ retryBusy ? 'Retrying…' : 'Retry Vending' }}</button>
                 <button
                   v-if="['created', 'hold_active'].includes(detail.purchase.status) && detail.purchase.hold_id"
@@ -788,7 +792,7 @@ watch([fStatus, fActorType], () => loadList());
                 <button
                   v-if="['hold_active', 'dispatching'].includes(detail.purchase.status)"
                   class="mobile-action-item"
-                  @click="doRetryVend"
+                  @click="doRetryVend()"
                 >Retry Vending</button>
                 <button
                   v-if="['created', 'hold_active'].includes(detail.purchase.status) && detail.purchase.hold_id"
@@ -824,6 +828,17 @@ watch([fStatus, fActorType], () => loadList());
         </div>
       </Transition>
     </Teleport>
+
+    <ConfirmDialog
+      :open="!!releaseTarget && releaseTarget === detail?.purchase.id"
+      title="Request a new token?"
+      description="The meter system may already have issued a token for this order. Check its token records first. Continue only if there is none."
+      confirm-label="No token exists, request one"
+      tone="danger"
+      :loading="retryBusy"
+      @update:open="(v: boolean) => { if (!v) releaseTarget = null }"
+      @confirm="releaseTarget = null; doRetryVend(true)"
+    />
 
     <!-- Resend confirm -->
     <ConfirmDialog

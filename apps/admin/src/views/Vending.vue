@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppShell from '../components/AppShell.vue';
 import WalletDataViewSwitch from '@beverly/tokens/WalletDataViewSwitch.vue';
@@ -255,15 +256,26 @@ async function loadRecovery(isSilent = false) {
     }
 }
 
-async function retryRecovery(payment: RecoveryPayment) {
+// Set when a retry is blocked because a token may already exist.
+const releaseTarget = ref<{ payment?: RecoveryPayment; order?: Purchase } | null>(null);
+
+function confirmRelease() {
+    const target = releaseTarget.value;
+    releaseTarget.value = null;
+    if (target?.payment) void retryRecovery(target.payment, true);
+    else if (target?.order) void retryVendOrder(target.order, true);
+}
+
+async function retryRecovery(payment: RecoveryPayment, confirmedNoTokenIssued = false) {
     if (!canRetryRecovery.value || retryingId.value) return;
     retryingId.value = payment.id;
     recoveryNotice.value = null;
     try {
         const result = await api.post<{ fulfillmentStatus: string; reason?: string }>(
             `/api/v1/admin/payments/${payment.id}/retry-fulfillment`,
-            {},
+            { confirmedNoTokenIssued },
         );
+        if (result.reason === 'token_result_unknown') releaseTarget.value = { payment };
         recoveryNotice.value = result.fulfillmentStatus === 'fulfilled'
             ? { tone: 'success', text: `Token delivery recovered for ${payment.reference}.` }
             : { tone: 'error', text: `Recovery remains held: ${result.reason ?? result.fulfillmentStatus}.` };
@@ -275,7 +287,7 @@ async function retryRecovery(payment: RecoveryPayment) {
     }
 }
 
-async function retryVendOrder(p: Purchase) {
+async function retryVendOrder(p: Purchase, confirmedNoTokenIssued = false) {
     if (actionBusyId.value) return;
     actionBusyId.value = p.id;
     error.value = '';
@@ -283,10 +295,11 @@ async function retryVendOrder(p: Purchase) {
         if (p.status === 'delivery_pending_review') {
             await api.post(`/api/v1/admin/purchases/${p.id}/resend-remote`, {});
         } else {
-            await api.post(`/api/v1/admin/purchases/${p.id}/retry-vend`, {});
+            await api.post(`/api/v1/admin/purchases/${p.id}/retry-vend`, { confirmedNoTokenIssued });
         }
         await load();
     } catch (e: any) {
+        if (e?.code === 'token_result_unknown') releaseTarget.value = { order: p };
         error.value = e?.message ?? 'Retry failed.';
     } finally {
         actionBusyId.value = null;
@@ -608,6 +621,16 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <ConfirmDialog
+      :open="!!releaseTarget"
+      title="Request a new token?"
+      description="The meter system may already have issued a token for this order. Check its token records first. Continue only if there is none."
+      confirm-label="No token exists, request one"
+      tone="danger"
+      :loading="!!retryingId || !!actionBusyId"
+      @update:open="(v: boolean) => { if (!v) releaseTarget = null }"
+      @confirm="confirmRelease"
+    />
   </AppShell>
 </template>
 
