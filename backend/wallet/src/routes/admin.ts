@@ -58,7 +58,7 @@ import { decideKycReview, getKycReviewDocumentUrl, KycReviewError, listKycReview
 import { getKycTierPolicy, KycTierPolicyError, updateKycTierPolicy } from '../services/kyc-tier-policy.js';
 import { replaceStaffPassword, StaffPasswordChangeError } from '../services/staff-password-change.js';
 import { provisionStaff, sendStaffPasswordSetup, updateStaff, StaffProvisioningError } from '../services/staff-provisioning.js';
-import { effectivePortalAccess, isMissingPortalAccessColumn, STAFF_PORTALS } from '../services/staff-portal-access.js';
+import { effectivePortalAccess, isMissingPortalAccessColumn, STAFF_PORTALS } from '../services/staff-portal-access.js';
 import { readStaffInviteStatuses } from '../services/staff-invite-directory.js';
 import { adminRelativePath } from '../services/admin-route-path.js';
 import { applyPurchasePageCursor, purchasePageCursor } from './purchase-pagination.js';
@@ -4196,16 +4196,19 @@ const route: FastifyPluginAsync = async (fastify) => {
         }).parse(req.query);
         const limit = query.limit ?? 50;
         const offset = query.offset ?? 0;
-        let announcementQuery = adminClient
-            .from('admin_announcements')
-            .select('id,title,body,audience,station_ids,target_mode,channel,recipient_count,email_recipient_count,email_sent_count,email_failed_count,delivery_status,created_at,attachment_name,attachment_placement,email_style')
-            .order('created_at', { ascending: false })
-            .range(offset, offset + limit - 1);
-        if (query.since) announcementQuery = announcementQuery.gte('created_at', query.since);
-        if (query.until) announcementQuery = announcementQuery.lte('created_at', query.until);
-        if (query.status) announcementQuery = announcementQuery.eq('delivery_status', query.status);
-        if (query.audience) announcementQuery = announcementQuery.eq('audience', query.audience);
-        let { data, error } = await announcementQuery;
+        const historyColumns = 'id,title,body,audience,station_ids,target_mode,channel,recipient_count,email_recipient_count,email_sent_count,email_failed_count,delivery_status,created_at,attachment_name';
+        const historyQuery = (columns: string) => {
+            let builder = adminClient.from('admin_announcements').select(columns)
+                .order('created_at', { ascending: false }).range(offset, offset + limit - 1);
+            if (query.since) builder = builder.gte('created_at', query.since);
+            if (query.until) builder = builder.lte('created_at', query.until);
+            if (query.status) builder = builder.eq('delivery_status', query.status);
+            if (query.audience) builder = builder.eq('audience', query.audience);
+            return builder;
+        };
+        let { data, error }: { data: any[] | null; error: any } = await historyQuery(`${historyColumns},attachment_placement,email_style`);
+        // Before the style/placement migration, keep the real delivery counts.
+        if (isMissingStyleOrPlacementColumnError(error)) ({ data, error } = await historyQuery(historyColumns));
         if (isLegacyAnnouncementSchemaError(error)) {
             let legacyQuery = adminClient.from('admin_announcements').select('*')
                 .order('created_at', { ascending: false }).range(offset, offset + limit - 1);
