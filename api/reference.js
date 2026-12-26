@@ -1079,6 +1079,7 @@ const walletMaintenanceTasks = new Set([
   "appliance-overdue",
   "appliance-weekly-summary",
   "appliance-impact",
+  "case-detection",
   "gift-dispatch"
 ]);
 
@@ -1116,6 +1117,10 @@ async function runWalletMaintenance(task) {
     case "appliance-notices": {
       const service = await import("../backend/wallet/dist/services/pue-appliance-notices.js");
       return service.deliverApplianceSaleNotices();
+    }
+    case "case-detection": {
+      const service = await import("../backend/wallet/dist/services/paid-no-token.js");
+      return service.runCaseDetection();
     }
     case "gift-dispatch": {
       const service = await import("../backend/wallet/dist/services/gift-dispatch.js");
