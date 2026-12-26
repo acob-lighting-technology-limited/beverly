@@ -13,7 +13,8 @@
 import { adminClient } from '../db/supabase.js';
 import { env } from '../config/env.js';
 import { assertOemVendAvailable, OemQuotaCircuitError, recordOemQuotaFailure } from './oem-quota-circuit.js';
-import { createRemoteSendTask, generateCreditToken, lookupMeter, pollRemoteSendStatus, TokenEngineError } from './token-engine.js';
+import { createRemoteSendTask, lookupMeter, pollRemoteSendStatus, TokenEngineError } from './token-engine.js';
+import { generateTokenOnce, TOKEN_RESULT_UNKNOWN } from './token-once.js';
 import { isDirectCreditMeter } from './vending-strategy.js';
 import { energyMinorForKwh, loadTariffPrices, unitsForEnergyMinor, unitsWithinTolerance } from './gift-pricing.js';
 import { giftEvent, systemTransition } from './gift-campaigns.js';
@@ -79,7 +80,7 @@ async function processRecipient(campaign: any, r: Recipient): Promise<'ok' | 'pa
 
         if (!token) {
             const energyMinor = energyMinorForKwh(target, price.pricePerKwh);
-            const generated = await generateCreditToken({
+            const generated = await generateTokenOnce({
                 meterId: meter.meterId, customerId: meter.customerId, customerName: meter.customerName, stationId: meter.stationId,
                 amountMinor: energyMinor, units: unitsForEnergyMinor(energyMinor, price.pricePerKwh), tariffId: meter.tariffId,
                 isThreePhase: meter.isThreePhase, sgc: meter.sgc, oemId: meter.oemId, reference: `gift:${r.id}`,
@@ -120,7 +121,7 @@ async function processRecipient(campaign: any, r: Recipient): Promise<'ok' | 'pa
             await systemTransition(campaign.id, campaign.status, 'paused', 'paused', { reason: code }, { paused_at: new Date().toISOString() });
             return 'paused';
         }
-        if (['token_already_used', 'token_already_sent', 'remote_token_rejected'].includes(code)) { await toReview(campaign, r, code, message); return 'ok'; }
+        if ([TOKEN_RESULT_UNKNOWN, 'token_already_used', 'token_already_sent', 'remote_token_rejected'].includes(code)) { await toReview(campaign, r, code, message); return 'ok'; }
         await toFailedOrReview(campaign, r, code, message);
         return 'ok';
     }
