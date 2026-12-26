@@ -19,7 +19,7 @@ vi.mock('resend', () => ({
 
 vi.mock('../../config/env.js', () => ({ env: mocks.env }));
 
-import { EmailBatchError, sendBatch, sendEmail } from '../resend.js';
+import { EmailBatchError, sendBatch, sendEmail, sendQueuedEmail } from '../resend.js';
 
 const message = {
     to: 'customer@example.com',
@@ -153,5 +153,33 @@ describe('Resend delivery adapter', () => {
 
         await expect(sendBatch([message], 'announcement-request-3')).rejects.toThrow('EMAIL_ASSET_BASE_URL');
         expect(mocks.batchSend).not.toHaveBeenCalled();
+    });
+});
+
+describe('queued send outcomes', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it.each([
+        ['rate_limit_exceeded', 429, 'halt'],
+        ['daily_quota_exceeded', 429, 'halt'],
+        ['validation_error', 403, 'halt'],
+        ['validation_error', 422, 'rejected'],
+        ['invalid_idempotent_request', 409, 'conflict'],
+        ['concurrent_idempotent_requests', 409, 'unknown'],
+        ['application_error', null, 'unknown'],
+    ])('reads %s (%s) as %s', async (name, statusCode, kind) => {
+        vi.useFakeTimers();
+        mocks.emailSend.mockResolvedValue({ data: null, error: { name, statusCode, message: name } });
+        const outcome = sendQueuedEmail(message, 'key-1');
+        await vi.runAllTimersAsync();
+        await expect(outcome).resolves.toMatchObject({ kind });
+        vi.useRealTimers();
+    });
+
+    it('sends with the key it was given and keeps a thrown request unknown', async () => {
+        mocks.emailSend.mockResolvedValueOnce({ data: { id: 'queued-1' }, error: null }).mockRejectedValueOnce(new Error('socket hang up'));
+        await expect(sendQueuedEmail(message, 'key-2')).resolves.toEqual({ kind: 'sent', messageId: 'queued-1' });
+        expect(mocks.emailSend).toHaveBeenCalledWith(expect.objectContaining({ to: message.to }), { idempotencyKey: 'key-2' });
+        await expect(sendQueuedEmail(message, 'key-3')).resolves.toEqual({ kind: 'unknown', message: 'socket hang up' });
     });
 });

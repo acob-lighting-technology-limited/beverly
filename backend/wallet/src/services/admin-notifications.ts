@@ -111,27 +111,20 @@ export async function notifyStationAssignment(opts: {
     } catch { /* non-fatal */ }
 }
 
-export async function notifyAdminAnnouncement(
-    recipients: Array<{ email?: string | null; name: string }>,
-    body: {
-        title: string;
-        body: string;
-        style?: AnnouncementEmailStyle;
-        attachment?: AnnouncementAttachment | null;
-    },
-    idempotencyKey: string,
-): Promise<{ sent: number; recipients: number; messages: Array<{ email: string; messageId: string }> }> {
-    if (!(await flagEnabled('notifications.email.admin_announcement'))) {
-        throw new Error('Announcement email delivery is disabled.');
-    }
-    if (!isResendConfigured()) {
-        throw new Error('Resend email delivery is not configured.');
-    }
-    const uniqueRecipients = new Map<string, { email: string; name: string }>();
-    for (const recipient of recipients) {
-        const email = recipient.email?.trim().toLowerCase();
-        if (email && !uniqueRecipients.has(email)) uniqueRecipients.set(email, { email, name: recipient.name });
-    }
+/** Why announcement email cannot be sent right now, or null when it can. */
+export async function announcementEmailBlocker(): Promise<string | null> {
+    if (!(await flagEnabled('notifications.email.admin_announcement'))) return 'Announcement email delivery is disabled.';
+    if (!isResendConfigured()) return 'Resend email delivery is not configured.';
+    return null;
+}
+
+/** Builds each recipient's message. Shared by the batch send and the resumable queue. */
+export function announcementEmailBuilder(body: {
+    title: string;
+    body: string;
+    style?: AnnouncementEmailStyle;
+    attachment?: AnnouncementAttachment | null;
+}) {
     const placement = resolveAttachmentPlacement(body.attachment);
     const isInlineImage = Boolean(body.attachment && (placement === 'top' || placement === 'bottom'));
     const attachmentBuffer = body.attachment ? Buffer.from(body.attachment.base64, 'base64') : null;
@@ -139,7 +132,7 @@ export async function notifyAdminAnnouncement(
         isInlineImage && body.attachment && (placement === 'top' || placement === 'bottom')
             ? { src: 'cid:announcement-attachment', alt: body.attachment.name, placement }
             : null;
-    const messages = Array.from(uniqueRecipients.values()).map((recipient) => {
+    return (recipient: { email: string; name: string }) => {
         const content = adminAnnouncementEmail({
             name: recipient.name,
             title: body.title,
@@ -162,7 +155,27 @@ export async function notifyAdminAnnouncement(
                 }]
                 : undefined,
         };
-    });
+    };
+}
+
+export async function notifyAdminAnnouncement(
+    recipients: Array<{ email?: string | null; name: string }>,
+    body: {
+        title: string;
+        body: string;
+        style?: AnnouncementEmailStyle;
+        attachment?: AnnouncementAttachment | null;
+    },
+    idempotencyKey: string,
+): Promise<{ sent: number; recipients: number; messages: Array<{ email: string; messageId: string }> }> {
+    const blocker = await announcementEmailBlocker();
+    if (blocker) throw new Error(blocker);
+    const uniqueRecipients = new Map<string, { email: string; name: string }>();
+    for (const recipient of recipients) {
+        const email = recipient.email?.trim().toLowerCase();
+        if (email && !uniqueRecipients.has(email)) uniqueRecipients.set(email, { email, name: recipient.name });
+    }
+    const messages = Array.from(uniqueRecipients.values()).map(announcementEmailBuilder(body));
     if (!messages.length) throw new Error('No reachable email recipients were found.');
     const results = await sendBatch(messages, idempotencyKey);
     return {

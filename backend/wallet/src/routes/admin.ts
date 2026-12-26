@@ -35,7 +35,8 @@ import {
     getKycPolicy, kycPolicySchema, updateKycPolicy,
     getKycTierSettings, updateKycTierSettings, getKycTierPolicyHistory, kycTierSettingsUpdateSchema,
 } from '../services/kyc-policy.js';
-import { notifyStationAssignment, notifyStaffAccountChange, notifyAdminAnnouncement } from '../services/admin-notifications.js';
+import { isMissingQueueColumnError, runAnnouncementDelivery } from '../services/announcement-queue.js';
+import { notifyStationAssignment, notifyStaffAccountChange, notifyAdminAnnouncement, announcementEmailBlocker } from '../services/admin-notifications.js';
 import { approveVatPolicy, listVatPolicies, submitVatPolicy } from '../services/vat-policy.js';
 import { listDeletionRequests, reviewDeletionRequest } from '../services/data-privacy.js';
 import { activateProfilePicture, assertProfilePictureSop, PROFILE_PICTURE_BUCKET, toProfilePicturePath } from '../services/profile-picture.js';
@@ -156,6 +157,10 @@ function requireIdempotencyKey(req: FastifyRequest, reply: FastifyReply): string
 type AnnouncementRecipientType = 'customer' | 'vendor' | 'staff';
 type AnnouncementChannel = 'in_app' | 'email';
 type AnnouncementReachability = 'account' | 'email';
+
+/** How long a request may spend before it leaves the rest of a queued delivery to the cron (60s limit). */
+const ANNOUNCEMENT_REQUEST_BUDGET_MS = 35_000;
+const QUEUE_NOT_READY = { error: 'announcement_attachment_unavailable', message: 'Attachment delivery is not ready. Apply the announcement delivery migration, then try again.' };
 
 function isLegacyAnnouncementSchemaError(error: any): boolean {
     const text = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ');
@@ -4171,6 +4176,7 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.post('/announcements', { bodyLimit: 3_000_000 }, async (req, reply) => {
+        const deadlineAt = Date.now() + ANNOUNCEMENT_REQUEST_BUDGET_MS;
         const requestKey = requireIdempotencyKey(req, reply);
         if (!requestKey) return reply;
         const schema = z.object({
@@ -4197,7 +4203,8 @@ const route: FastifyPluginAsync = async (fastify) => {
         const legacyAnnouncementSchema = isLegacyAnnouncementSchemaError(existingError);
         if (existingError && !legacyAnnouncementSchema) throw existingError;
         if (existingAnnouncement) {
-            if (existingAnnouncement.delivery_status !== 'sent') {
+            const stillQueued = existingAnnouncement.email_queue === true && existingAnnouncement.delivery_status === 'sending';
+            if (existingAnnouncement.delivery_status !== 'sent' && !stillQueued) {
                 return reply.code(409).send({
                     error: 'announcement_retry_requires_review',
                     message: 'This broadcast already started. Review its delivery history before creating another send.',
@@ -4227,6 +4234,16 @@ const route: FastifyPluginAsync = async (fastify) => {
         if (!recipients.length) return reply.code(400).send({ error: 'no_recipients', message: 'Select at least one recipient.' });
         const emailRecipientCount = new Set(recipients.map((recipient) => recipient.email?.trim().toLowerCase()).filter(Boolean)).size;
         if (body.attachment && !emailRecipientCount) return reply.code(400).send({ error: 'attachment_has_no_email_recipients', message: 'The selected recipients have no email addresses for this attachment.' });
+
+        // Attachments go out one email at a time, which can outlast this request, so they are queued.
+        const queued = Boolean(body.attachment);
+        if (queued) {
+            const { error: queueSchemaError } = await adminClient.from('admin_announcements').select('email_queue').limit(1);
+            if (isMissingQueueColumnError(queueSchemaError)) return reply.code(503).send(QUEUE_NOT_READY);
+            if (queueSchemaError) throw queueSchemaError;
+            const blocker = await announcementEmailBlocker();
+            if (blocker) return reply.code(503).send({ error: 'announcement_email_unavailable', message: blocker });
+        }
 
         const audienceLabel = audiences.length > 1 ? 'system' : audiences[0] === 'customer' ? 'customers' : audiences[0] === 'vendor' ? 'vendors' : 'staff';
         let { data: announcement, error: annError } = await adminClient
@@ -4302,9 +4319,15 @@ const route: FastifyPluginAsync = async (fastify) => {
                     email: wantsEmail ? r.email?.trim().toLowerCase() ?? null : null,
                     email_status: wantsEmail && r.email ? 'queued' : 'untracked',
                     status: notification?.id ? 'delivered' : wantsEmail && r.email ? 'queued' : 'untracked',
+                    ...(queued ? { email_name: r.name } : {}),
                 };
             });
             await insertAnnouncementDeliveries(deliveryRows);
+            // Set only once every recipient row exists, so the cron never sees a half-built queue.
+            if (queued) {
+                const { error: queueError } = await adminClient.from('admin_announcements').update({ email_queue: true }).eq('id', announcement.id);
+                if (queueError) throw queueError;
+            }
         } catch (deliveryError) {
             const { error: notificationCleanupError } = await adminClient
                 .from('notifications')
@@ -4327,6 +4350,36 @@ const route: FastifyPluginAsync = async (fastify) => {
             ? await dispatchAnnouncementDevicePush(recipients, body.title, body.body, announcement.id)
             : { accepted: 0, failed: 0, unsubscribed: 0 };
         if (devicePush.failed) req.log.warn({ announcementId: announcement.id, failed: devicePush.failed }, 'Announcement device push failures');
+
+        if (queued) {
+            // A failure here loses nothing: the rows are saved and the cron carries on.
+            const progress = await runAnnouncementDelivery(announcement.id, deadlineAt).catch((deliveryError) => {
+                req.log.error({ deliveryError, announcementId: announcement.id }, 'Announcement delivery will resume from the queue');
+                return { sent: 0, failed: 0, pending: emailRecipientCount, status: 'sending' as const };
+            });
+            await logAction({
+                actorUserId: req.actor!.userId,
+                actorType: 'staff',
+                actorRole: req.actor!.role,
+                action: 'admin.announcement.sent',
+                targetType: 'admin_announcement',
+                targetId: announcement.id,
+                after: { audience: audienceLabel, channels, target_mode: body.send_to_all ? 'all' : 'selected', recipient_count: recipients.length, email_sent_count: progress.sent, email_pending_count: progress.pending },
+            }).catch(() => undefined);
+            const { attachment_base64: _file, ...queuedAnnouncement } = announcement;
+            return reply.code(progress.pending ? 202 : 201).send({
+                ok: true,
+                announcement: { ...queuedAnnouncement, delivery_status: progress.status, email_sent_count: progress.sent, email_failed_count: progress.failed },
+                delivered: wantsNotifications ? recipients.length : progress.sent,
+                notification_delivered: wantsNotifications ? recipients.length : 0,
+                email_delivered: progress.sent,
+                email_pending: progress.pending,
+                email_failed: progress.failed,
+                device_push_accepted: devicePush.accepted,
+                device_push_failed: devicePush.failed,
+                device_push_unsubscribed: devicePush.unsubscribed,
+            });
+        }
 
         let emailResult: { sent: number; recipients: number; messages: Array<{ email: string; messageId: string }> } = { sent: 0, recipients: 0, messages: [] };
         try {
@@ -4415,6 +4468,7 @@ const route: FastifyPluginAsync = async (fastify) => {
     });
 
     fastify.post('/announcements/:id/retry-email', async (req, reply) => {
+        const deadlineAt = Date.now() + ANNOUNCEMENT_REQUEST_BUDGET_MS;
         const requestKey = requireIdempotencyKey(req, reply);
         if (!requestKey) return reply;
         const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
@@ -4430,6 +4484,39 @@ const route: FastifyPluginAsync = async (fastify) => {
         }
         if (!['partial', 'failed'].includes(String(announcement.delivery_status ?? ''))) {
             return reply.code(409).send({ error: 'announcement_retry_not_needed', message: 'This announcement has no failed email deliveries.' });
+        }
+
+        // Attachments are re-queued. 'unconfirmed' addresses may already have the email, so they are left alone.
+        if (announcement.attachment_base64) {
+            if (!('email_queue' in announcement)) return reply.code(503).send(QUEUE_NOT_READY);
+            const blocker = await announcementEmailBlocker();
+            if (blocker) return reply.code(503).send({ error: 'announcement_email_unavailable', message: blocker });
+            const before = Number(announcement.email_sent_count ?? 0);
+            // A bounce also reads 'failed' but has a message id, so it is not sent again.
+            const { error: requeueError } = await adminClient.from('admin_announcement_deliveries')
+                .update({ email_status: 'queued', status: 'queued', email_attempts: 0, email_first_attempt_at: null, email_error: null })
+                .eq('announcement_id', id)
+                .not('email', 'is', null)
+                .eq('email_status', 'failed')
+                .is('email_message_id', null);
+            if (requeueError) throw requeueError;
+            const { error: reopenError } = await adminClient.from('admin_announcements')
+                .update({ email_queue: true, delivery_status: 'sending' })
+                .eq('id', id)
+                .in('delivery_status', ['partial', 'failed']);
+            if (reopenError) throw reopenError;
+            const progress = await runAnnouncementDelivery(id, deadlineAt);
+            const accepted = Math.max(0, progress.sent - before);
+            await logAction({
+                actorUserId: req.actor!.userId,
+                actorType: 'staff',
+                actorRole: req.actor!.role,
+                action: 'admin.announcement.email_retried',
+                targetType: 'admin_announcement',
+                targetId: id,
+                after: { accepted, pending: progress.pending, remaining: progress.failed },
+            }).catch(() => undefined);
+            return { ok: true, announcement_id: id, email_delivered: accepted, email_pending: progress.pending, remaining: progress.failed };
         }
 
         const { data: pendingRows, error: pendingError } = await adminClient

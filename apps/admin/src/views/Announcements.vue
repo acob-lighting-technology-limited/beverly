@@ -403,7 +403,7 @@ async function sendAnnouncement() {
     sending.value = true;
     banner.value = null;
     try {
-        const response = await api.post<{ delivered: number; notification_delivered: number; email_delivered: number; device_push_accepted?: number; device_push_failed?: number; device_push_unsubscribed?: number }>('/api/v1/admin/announcements', {
+        const response = await api.post<{ delivered: number; notification_delivered: number; email_delivered: number; email_pending?: number; device_push_accepted?: number; device_push_failed?: number; device_push_unsubscribed?: number }>('/api/v1/admin/announcements', {
             title: title.value.trim(),
             body: message.value.trim(),
             audiences: selectedAudiences.value,
@@ -425,7 +425,8 @@ async function sendAnnouncement() {
                 ? ` ${response.device_push_accepted} device alerts accepted.`
                 : ' No device alerts accepted.'
             : '';
-        const sentMessage = `${parts.join(' and ')} sent.${deviceSummary} Message history refreshed.`;
+        const queuedSummary = response.email_pending ? ` ${response.email_pending} emails are still sending in the background.` : '';
+        const sentMessage = `${parts.length ? `${parts.join(' and ')} sent.` : 'Announcement queued.'}${queuedSummary}${deviceSummary} Message history refreshed.`;
         banner.value = { tone: 'success', text: sentMessage };
         showFeedback('success', 'Message sent', sentMessage);
         title.value = '';
@@ -459,14 +460,16 @@ async function retryAnnouncementEmail() {
     if (!announcement || retryingAnnouncementId.value) return;
     retryingAnnouncementId.value = announcement.id;
     try {
-        const response = await api.post<{ email_delivered: number; remaining: number }>(
+        const response = await api.post<{ email_delivered: number; email_pending?: number; remaining: number }>(
             `/api/v1/admin/announcements/${announcement.id}/retry-email`,
             {},
             { headers: { 'Idempotency-Key': crypto.randomUUID() } },
         );
-        const retryMessage = response.remaining
-            ? `${response.email_delivered} emails accepted. ${response.remaining} still need review.`
-            : `${response.email_delivered} emails accepted. Delivery retry completed.`;
+        const retryMessage = response.email_pending
+            ? `${response.email_delivered} emails accepted. ${response.email_pending} more are sending in the background.`
+            : response.remaining
+                ? `${response.email_delivered} emails accepted. ${response.remaining} still need review.`
+                : `${response.email_delivered} emails accepted. Delivery retry completed.`;
         showFeedback(response.remaining ? 'error' : 'success', response.remaining ? 'Retry incomplete' : 'Email retry completed', retryMessage);
         await loadHistory();
         selectedHistory.value = history.value.find((item) => item.id === announcement.id) ?? null;
