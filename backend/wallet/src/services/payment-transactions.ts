@@ -390,7 +390,8 @@ async function fulfillCustomerTokenPurchase(
         const wallet = await findWalletByOwner('customer', (po as any).customer_id ?? tx.actor_id);
         if (wallet) assertWalletCanTransact(wallet, 'buy tokens');
 
-        const { generateCreditToken, lookupMeter } = await import('./token-engine.js');
+        const { lookupMeter } = await import('./token-engine.js');
+        const { generateTokenOnce } = await import('./token-once.js');
         const { createReceipt } = await import('./vending.js');
         const { declaredMeterType, effectiveThreePhase } = await import('./customer-purchase.js');
         const meter = await lookupMeter((po as any).meter_id);
@@ -407,7 +408,7 @@ async function fulfillCustomerTokenPurchase(
             : null;
         const tokenRes = existingToken
             ? { token: existingToken, generatedAt: String((po as any).updated_at ?? new Date().toISOString()) }
-            : await generateCreditToken({
+            : await generateTokenOnce({
                 meterId: meter.meterId,
                 customerId: meter.customerId,
                 amountMinor: energyAmountMinor,
@@ -416,7 +417,7 @@ async function fulfillCustomerTokenPurchase(
                 isThreePhase,
                 sgc: meter.sgc,
                 reference: purchaseOrderId,
-            });
+            }, { priorFailure: (po as any).failure_reason });
         issuedToken = tokenRes.token;
         if (!existingToken) {
             const { error: tokenPersistError } = await adminClient
@@ -497,7 +498,10 @@ async function fulfillCustomerTokenPurchase(
         if (reviewUpdateError) throw reviewUpdateError;
         return {
             blocked: await blockSuccessfulPaymentFulfillment(tx, verified, source, {
-                code: issuedToken ? 'token_delivery_record_failed' : 'token_delivery_failed',
+                code: issuedToken ? 'token_delivery_record_failed'
+                    // Not in the auto-retry list: an unknown result waits for staff.
+                    : error?.code === 'token_result_unknown' ? 'token_result_unknown'
+                    : 'token_delivery_failed',
                 detail: error instanceof Error ? error.message : String(error),
             }),
         };
