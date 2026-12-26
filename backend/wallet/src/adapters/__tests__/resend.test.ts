@@ -24,7 +24,7 @@ import { EmailBatchError, sendBatch, sendEmail } from '../resend.js';
 const message = {
     to: 'customer@example.com',
     subject: 'Beverly update',
-    html: '<img src="cid:beverly-logo" alt="Beverly"><p>News</p>',
+    html: '<img src="cid:beverly-lockup" alt="Beverly"><p>News</p>',
     text: 'News',
     tag: 'admin-announcement',
 };
@@ -44,8 +44,7 @@ describe('Resend delivery adapter', () => {
 
         expect(mocks.batchSend).toHaveBeenCalledWith([
             expect.objectContaining({
-                html: '<img src="https://beverly.acoblighting.com/assets/beverly-logo.png" alt="Beverly"><p>News</p>',
-                attachments: undefined,
+                html: '<img src="https://beverly.acoblighting.com/assets/beverly-lockup.png" alt="Beverly"><p>News</p>',
             }),
         ], { idempotencyKey: 'announcement-request-1:0' });
     });
@@ -55,8 +54,78 @@ describe('Resend delivery adapter', () => {
 
         expect(mocks.emailSend).toHaveBeenCalledWith(expect.objectContaining({
             html: message.html,
-            attachments: [expect.objectContaining({ inlineContentId: 'beverly-logo' })],
+            attachments: [expect.objectContaining({ inlineContentId: 'beverly-lockup' })],
         }));
+    });
+
+    it('routes sends with attachments through emails.send instead of unsupported batch.send', async () => {
+        const banner = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+        const withAttachment = [
+            {
+                ...message,
+                to: 'one@example.com',
+                attachments: [{
+                    filename: 'christmas-banner.png',
+                    content: banner,
+                    contentType: 'image/png',
+                    inlineContentId: 'announcement-attachment',
+                }],
+            },
+            {
+                ...message,
+                to: 'two@example.com',
+                attachments: [{
+                    filename: 'christmas-banner.png',
+                    content: banner,
+                    contentType: 'image/png',
+                    inlineContentId: 'announcement-attachment',
+                }],
+            },
+        ];
+        mocks.emailSend
+            .mockResolvedValueOnce({ data: { id: 'msg-1' }, error: null })
+            .mockResolvedValueOnce({ data: { id: 'msg-2' }, error: null });
+
+        await expect(sendBatch(withAttachment, 'announcement-att-1')).resolves.toEqual([
+            { messageId: 'msg-1' },
+            { messageId: 'msg-2' },
+        ]);
+
+        expect(mocks.batchSend).not.toHaveBeenCalled();
+        expect(mocks.emailSend).toHaveBeenCalledTimes(2);
+        expect(mocks.emailSend).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({
+                to: 'one@example.com',
+                attachments: [
+                    expect.objectContaining({ inlineContentId: 'beverly-lockup' }),
+                    expect.objectContaining({ filename: 'christmas-banner.png', inlineContentId: 'announcement-attachment' }),
+                ],
+            }),
+            { idempotencyKey: 'announcement-att-1:0' },
+        );
+        expect(mocks.emailSend).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ to: 'two@example.com' }),
+            { idempotencyKey: 'announcement-att-1:1' },
+        );
+    });
+
+    it('reports accepted attachment messages when a later recipient fails', async () => {
+        const pdf = Buffer.from('%PDF-1.4');
+        const withAttachment = [
+            { ...message, to: 'ok@example.com', attachments: [{ filename: 'notice.pdf', content: pdf, contentType: 'application/pdf' }] },
+            { ...message, to: 'fail@example.com', attachments: [{ filename: 'notice.pdf', content: pdf, contentType: 'application/pdf' }] },
+        ];
+        mocks.emailSend
+            .mockResolvedValueOnce({ data: { id: 'msg-ok' }, error: null })
+            .mockResolvedValueOnce({ data: null, error: { message: 'recipient rejected' } });
+
+        const error = await sendBatch(withAttachment, 'announcement-att-2').catch((caught) => caught);
+
+        expect(error).toBeInstanceOf(EmailBatchError);
+        expect(error).toMatchObject({ sentCount: 1, failedCount: 1 });
+        expect(error.acceptedMessages).toEqual([{ email: 'ok@example.com', messageId: 'msg-ok' }]);
     });
 
     it('reports every accepted message before a later chunk fails', async () => {

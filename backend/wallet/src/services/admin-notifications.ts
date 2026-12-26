@@ -10,7 +10,9 @@ import { isResendConfigured, sendEmail, sendBatch } from '../adapters/resend.js'
 import { sendWebPush } from './push-notifications.js';
 import {
     staffInvitationEmail, roleAssignmentEmail, stationAssignmentEmail, adminAnnouncementEmail,
+    type AnnouncementEmailStyle, type AnnouncementInlineImage,
 } from '../emails/templates.js';
+import { resolveAttachmentPlacement, type AnnouncementAttachment } from './announcement-delivery.js';
 
 async function findStaffUser(userId: string): Promise<{ email?: string; user_name?: string; auth_user_id?: string } | null> {
     const { data } = await adminClient.from('users')
@@ -111,7 +113,12 @@ export async function notifyStationAssignment(opts: {
 
 export async function notifyAdminAnnouncement(
     recipients: Array<{ email?: string | null; name: string }>,
-    body: { title: string; body: string; attachment?: { name: string; mimeType: string; base64: string } | null },
+    body: {
+        title: string;
+        body: string;
+        style?: AnnouncementEmailStyle;
+        attachment?: AnnouncementAttachment | null;
+    },
     idempotencyKey: string,
 ): Promise<{ sent: number; recipients: number; messages: Array<{ email: string; messageId: string }> }> {
     if (!(await flagEnabled('notifications.email.admin_announcement'))) {
@@ -125,10 +132,36 @@ export async function notifyAdminAnnouncement(
         const email = recipient.email?.trim().toLowerCase();
         if (email && !uniqueRecipients.has(email)) uniqueRecipients.set(email, { email, name: recipient.name });
     }
+    const placement = resolveAttachmentPlacement(body.attachment);
+    const isInlineImage = Boolean(body.attachment && (placement === 'top' || placement === 'bottom'));
+    const attachmentBuffer = body.attachment ? Buffer.from(body.attachment.base64, 'base64') : null;
+    const inlineImage: AnnouncementInlineImage | null =
+        isInlineImage && body.attachment && (placement === 'top' || placement === 'bottom')
+            ? { src: 'cid:announcement-attachment', alt: body.attachment.name, placement }
+            : null;
     const messages = Array.from(uniqueRecipients.values()).map((recipient) => {
-        const content = adminAnnouncementEmail({ name: recipient.name, title: body.title, body: body.body });
-        return { to: recipient.email, subject: content.subject, html: content.html, text: content.text, tag: 'admin-announcement',
-            attachments: body.attachment ? [{ filename: body.attachment.name, content: Buffer.from(body.attachment.base64, 'base64'), contentType: body.attachment.mimeType }] : undefined };
+        const content = adminAnnouncementEmail({
+            name: recipient.name,
+            title: body.title,
+            body: body.body,
+            style: body.style ?? 'classic',
+            inlineImage,
+        });
+        return {
+            to: recipient.email,
+            subject: content.subject,
+            html: content.html,
+            text: content.text,
+            tag: 'admin-announcement',
+            attachments: body.attachment && attachmentBuffer
+                ? [{
+                    filename: body.attachment.name,
+                    content: attachmentBuffer,
+                    contentType: body.attachment.mimeType,
+                    ...(isInlineImage ? { inlineContentId: 'announcement-attachment' } : {}),
+                }]
+                : undefined,
+        };
     });
     if (!messages.length) throw new Error('No reachable email recipients were found.');
     const results = await sendBatch(messages, idempotencyKey);

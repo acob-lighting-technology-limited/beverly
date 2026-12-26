@@ -11,6 +11,8 @@ import type { WalletExportSelection } from '@beverly/tokens/wallet-export-wizard
 
 type AudienceKey = 'customers' | 'vendors' | 'staff';
 type DeliveryMode = 'notification' | 'email' | 'both';
+type EmailStyle = 'classic' | 'editorial' | 'celebration' | 'bulletin';
+type AttachmentPlacement = 'top' | 'bottom' | 'attachment';
 
 interface Recipient {
     key: string;
@@ -28,6 +30,8 @@ interface Announcement {
     title: string;
     body: string;
     attachment_name?: string | null;
+    attachment_placement?: AttachmentPlacement | null;
+    email_style?: EmailStyle | null;
     audience: string;
     station_ids?: string[];
     target_mode: string;
@@ -62,7 +66,20 @@ const search = ref('');
 const title = ref('');
 const message = ref('');
 const attachment = ref<{ name: string; mimeType: 'application/pdf' | 'image/png' | 'image/jpeg'; base64: string } | null>(null);
+const attachmentPlacement = ref<AttachmentPlacement>('top');
+const emailStyle = ref<EmailStyle>('classic');
 const attachmentError = ref('');
+const emailStyleOptions: Array<{ value: EmailStyle; label: string; description: string }> = [
+    { value: 'classic', label: 'Classic card', description: 'Clean Beverly card for everyday updates' },
+    { value: 'editorial', label: 'Editorial letter', description: 'Warm serif layout for personal messages' },
+    { value: 'celebration', label: 'Celebration', description: 'Festive emerald banner for holidays & milestones' },
+    { value: 'bulletin', label: 'Bold bulletin', description: 'Structured notice bar for operational alerts' },
+];
+const attachmentPlacementOptions: Array<{ value: AttachmentPlacement; label: string; description: string }> = [
+    { value: 'top', label: 'Top of email', description: 'Display banner above the message' },
+    { value: 'bottom', label: 'Bottom of email', description: 'Display image below the message' },
+    { value: 'attachment', label: 'File attachment', description: 'Send as downloadable file only' },
+];
 const messageInput = ref<HTMLTextAreaElement | null>(null);
 const emailPreviewHtml = ref('');
 const emailPreviewError = ref('');
@@ -158,6 +175,10 @@ const recipientGuidance = computed(() => deliveryMode.value === 'email'
         : 'Notifications reach accounts. Emails require addresses.');
 const matchingLabel = computed(() => deliveryMode.value === 'email' ? 'email' : deliveryMode.value === 'notification' ? 'account' : 'recipient');
 const channelPayload = computed(() => deliveryMode.value === 'notification' ? ['in_app'] : deliveryMode.value === 'email' ? ['email'] : ['in_app', 'email']);
+const isImageAttachment = computed(() => Boolean(attachment.value && attachment.value.mimeType !== 'application/pdf'));
+const effectiveAttachmentPlacement = computed<AttachmentPlacement>(() => isImageAttachment.value ? attachmentPlacement.value : 'attachment');
+const emailStyleLabel = computed(() => emailStyleOptions.find((item) => item.value === emailStyle.value)?.label ?? 'Classic card');
+const attachmentPlacementLabel = computed(() => attachmentPlacementOptions.find((item) => item.value === effectiveAttachmentPlacement.value)?.label ?? 'File attachment');
 const customerCount = computed(() => audienceTotals.value.customers);
 const vendorCount = computed(() => audienceTotals.value.vendors);
 const lastSent = computed(() => history.value[0] ? shortDate(history.value[0].created_at) : 'None');
@@ -273,6 +294,7 @@ async function chooseAttachment(event: Event) {
     }).catch(() => '');
     if (!base64) { attachmentError.value = 'The file could not be read.'; return; }
     attachment.value = { name: file.name, mimeType: file.type as 'application/pdf' | 'image/png' | 'image/jpeg', base64 };
+    attachmentPlacement.value = file.type === 'application/pdf' ? 'attachment' : 'top';
 }
 
 async function loadEmailPreview() {
@@ -281,7 +303,11 @@ async function loadEmailPreview() {
     try {
         const sample = sendToAll.value ? recipients.value[0] : recipients.value.find((recipient) => selectedKeys.value.includes(recipient.key));
         const result = await api.post<{ html: string }>('/api/v1/admin/announcements/preview', {
-            title: title.value.trim(), body: message.value.trim(), name: sample?.name ?? 'Recipient',
+            title: title.value.trim(),
+            body: message.value.trim(),
+            name: sample?.name ?? 'Recipient',
+            style: emailStyle.value,
+            ...(attachment.value ? { attachment: { ...attachment.value, placement: effectiveAttachmentPlacement.value } } : {}),
         });
         emailPreviewHtml.value = result.html;
     } catch (caught: any) {
@@ -385,7 +411,10 @@ async function sendAnnouncement() {
             send_to_all: sendToAll.value,
             recipient_keys: sendToAll.value ? [] : selectedKeys.value,
             channels: channelPayload.value,
-            ...(attachment.value && deliveryMode.value !== 'notification' ? { attachment: attachment.value } : {}),
+            email_style: emailStyle.value,
+            ...(attachment.value && deliveryMode.value !== 'notification'
+                ? { attachment: { ...attachment.value, placement: effectiveAttachmentPlacement.value } }
+                : {}),
         }, { headers: { 'Idempotency-Key': broadcastRequestKey.value } });
         const parts = [
             response.notification_delivered ? `${response.notification_delivered} notifications` : '',
@@ -402,6 +431,8 @@ async function sendAnnouncement() {
         title.value = '';
         message.value = '';
         attachment.value = null;
+        attachmentPlacement.value = 'top';
+        emailStyle.value = 'classic';
         selectedKeys.value = [];
         composeStep.value = 1;
         activeTab.value = 'history';
@@ -448,6 +479,12 @@ async function retryAnnouncementEmail() {
 
 watch([selectedAudiences, systemWide, deliveryMode, selectedStationIds], () => {
     void loadRecipients();
+});
+
+watch([emailStyle, attachmentPlacement], () => {
+    if (composeStep.value === 3 && deliveryMode.value !== 'notification') {
+        void loadEmailPreview();
+    }
 });
 
 watch(search, () => {
@@ -614,12 +651,49 @@ onBeforeUnmount(() => {
         </div>
         <label class="an-field"><span>Message</span><textarea ref="messageInput" v-model="message" class="bw-input an-textarea" maxlength="2000" placeholder="Write the message recipients receive..." /></label>
         <small class="bw-muted">Formatting appears in email and Beverly inboxes. Device alerts use plain text.</small>
+        <div v-if="deliveryMode !== 'notification'" class="an-field">
+          <span>Email design &amp; layout</span>
+          <div class="an-style-options" role="radiogroup" aria-label="Email design style">
+            <button
+              v-for="option in emailStyleOptions"
+              :key="option.value"
+              type="button"
+              role="radio"
+              :data-testid="`email-style-${option.value}`"
+              :aria-checked="emailStyle === option.value"
+              :class="{ selected: emailStyle === option.value }"
+              @click="emailStyle = option.value"
+            >
+              <strong>{{ option.label }}</strong>
+              <span>{{ option.description }}</span>
+            </button>
+          </div>
+        </div>
         <label v-if="deliveryMode !== 'notification'" class="an-field an-attachment-field"><span>Email attachment</span>
-          <input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" @change="chooseAttachment" />
+          <input type="file" data-testid="input-announcement-attachment" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" @change="chooseAttachment" />
           <small>One PDF or image, under 2 MB. Email recipients receive this file.</small>
         </label>
+        <div v-if="attachment && deliveryMode !== 'notification'" class="an-field">
+          <span>Attachment placement</span>
+          <div v-if="isImageAttachment" class="an-placement-options" role="radiogroup" aria-label="Attachment placement">
+            <button
+              v-for="option in attachmentPlacementOptions"
+              :key="option.value"
+              type="button"
+              role="radio"
+              :data-testid="`attachment-placement-${option.value}`"
+              :aria-checked="attachmentPlacement === option.value"
+              :class="{ selected: attachmentPlacement === option.value }"
+              @click="attachmentPlacement = option.value"
+            >
+              <strong>{{ option.label }}</strong>
+              <span>{{ option.description }}</span>
+            </button>
+          </div>
+          <small v-else class="bw-muted">PDF files are sent as downloadable email attachments.</small>
+        </div>
         <p v-if="attachmentError" class="bw-alert danger" role="alert">{{ attachmentError }}</p>
-        <button v-if="attachment" type="button" class="bw-btn sm" @click="attachment = null">Remove {{ attachment.name }}</button>
+        <button v-if="attachment" type="button" data-testid="btn-remove-attachment" class="bw-btn sm" @click="attachment = null">Remove {{ attachment.name }}</button>
         <div class="an-character-count">{{ message.length }} / 2000</div>
       </div>
 
@@ -633,7 +707,8 @@ onBeforeUnmount(() => {
             <div><dt>Delivery</dt><dd>{{ deliveryLabel }}</dd></div>
             <div v-if="selectedNotificationCount"><dt>Notifications</dt><dd>{{ selectedNotificationCount }}</dd></div>
             <div v-if="deliveryMode !== 'notification'"><dt>Emails</dt><dd>{{ selectedEmailCount }}</dd></div>
-            <div v-if="attachment"><dt>Attachment</dt><dd>{{ attachment.name }} · email only</dd></div>
+            <div v-if="deliveryMode !== 'notification'"><dt>Email style</dt><dd>{{ emailStyleLabel }}</dd></div>
+            <div v-if="attachment"><dt>Attachment</dt><dd>{{ attachment.name }} · {{ attachmentPlacementLabel }}</dd></div>
           </dl>
           <p class="an-send-warning">Sent announcements cannot be recalled.</p>
         </div>
@@ -648,8 +723,24 @@ onBeforeUnmount(() => {
           <small v-if="deliveryMode !== 'notification'">— The Beverly Team</small>
         </div>
         <div v-else class="an-email-preview" aria-label="Email preview">
-          <strong>Recipient email preview</strong>
-          <p v-if="attachment">Attached: {{ attachment.name }}</p>
+          <div class="an-preview-toolbar">
+            <strong>Recipient email preview</strong>
+            <div class="an-preview-switches">
+              <label class="an-preview-select">
+                <span>Style</span>
+                <select v-model="emailStyle" data-testid="preview-email-style" class="bw-input bw-input-sm">
+                  <option v-for="option in emailStyleOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <label v-if="isImageAttachment" class="an-preview-select">
+                <span>Image placement</span>
+                <select v-model="attachmentPlacement" data-testid="preview-attachment-placement" class="bw-input bw-input-sm">
+                  <option v-for="option in attachmentPlacementOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <p v-if="attachment">Attached: {{ attachment.name }} ({{ attachmentPlacementLabel }})</p>
           <p v-if="previewLoading">Loading exact email layout...</p>
           <p v-else-if="emailPreviewError" role="alert">{{ emailPreviewError }}</p>
           <iframe v-else title="Recipient email preview" sandbox="" :srcdoc="emailPreviewHtml" class="an-preview-frame" />
@@ -732,7 +823,9 @@ onBeforeUnmount(() => {
               </div>
             </template>
           </div>
-          <p v-if="selectedHistory.attachment_name" class="bw-muted">Email attachment: {{ selectedHistory.attachment_name }}</p>
+          <p v-if="selectedHistory.attachment_name" class="bw-muted">
+            Email attachment: {{ selectedHistory.attachment_name }}<template v-if="selectedHistory.attachment_placement"> ({{ selectedHistory.attachment_placement }})</template>
+          </p>
           <dl class="an-detail-counts">
             <div><dt>Recipients</dt><dd>{{ selectedHistory.recipient_count }}</dd></div>
             <div><dt>Emails sent</dt><dd>{{ selectedHistory.email_sent_count ?? 0 }} / {{ selectedHistory.email_recipient_count ?? 0 }}</dd></div>
@@ -845,14 +938,23 @@ onBeforeUnmount(() => {
 .an-step-copy h3 { margin: 0; }
 .an-step-copy p { color: var(--text-muted); margin: var(--s-1) 0 0; }
 .an-audience-options,
-.an-delivery-options {
+.an-delivery-options,
+.an-placement-options {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--s-2);
     margin-bottom: var(--s-3);
 }
+.an-style-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-2);
+    margin-bottom: var(--s-2);
+}
 .an-audience-options button,
-.an-delivery-options button {
+.an-delivery-options button,
+.an-style-options button,
+.an-placement-options button {
     display: grid;
     gap: var(--s-1);
     min-height: 76px;
@@ -867,13 +969,46 @@ onBeforeUnmount(() => {
 .an-audience-options button:hover,
 .an-audience-options button:focus-visible,
 .an-delivery-options button:hover,
-.an-delivery-options button:focus-visible { border-color: color-mix(in oklab, var(--brand), white 12%); }
+.an-delivery-options button:focus-visible,
+.an-style-options button:hover,
+.an-style-options button:focus-visible,
+.an-placement-options button:hover,
+.an-placement-options button:focus-visible { border-color: color-mix(in oklab, var(--brand), white 12%); }
 .an-audience-options button.selected,
-.an-delivery-options button.selected { border-color: var(--brand); background: color-mix(in oklab, var(--brand), transparent 87%); }
+.an-delivery-options button.selected,
+.an-style-options button.selected,
+.an-placement-options button.selected { border-color: var(--brand); background: color-mix(in oklab, var(--brand), transparent 87%); }
 .an-audience-options span,
-.an-delivery-options span { color: var(--text-muted); font-size: var(--t-sm); }
+.an-delivery-options span,
+.an-style-options span,
+.an-placement-options span { color: var(--text-muted); font-size: var(--t-sm); font-weight: 400; letter-spacing: 0; text-transform: none; }
 .an-audience-options button.selected span,
-.an-delivery-options button.selected span { color: color-mix(in oklab, var(--brand), white 16%); }
+.an-delivery-options button.selected span,
+.an-style-options button.selected span,
+.an-placement-options button.selected span { color: color-mix(in oklab, var(--brand), white 16%); }
+.an-preview-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-2);
+    margin-bottom: var(--s-2);
+}
+.an-preview-switches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+}
+.an-preview-select {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-2);
+    font-size: var(--t-xs);
+    color: var(--text-muted);
+}
+.an-preview-select select {
+    min-height: 36px;
+}
 .an-compose-actions {
     display: flex;
     justify-content: flex-end;
@@ -1182,6 +1317,8 @@ onBeforeUnmount(() => {
     .announcements-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .announcements-kpis article:last-child { grid-column: 1 / -1; }
     .an-audience-options,
-    .an-delivery-options { grid-template-columns: 1fr; }
+    .an-delivery-options,
+    .an-style-options,
+    .an-placement-options { grid-template-columns: 1fr; }
 }
 </style>

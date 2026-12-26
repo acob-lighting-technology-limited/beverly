@@ -32,7 +32,7 @@ function esc(value: string): string {
 }
 
 function logoUrl(): string {
-    return 'cid:beverly-logo';
+    return 'cid:beverly-lockup';
 }
 
 function normalizeAnnouncementBody(value: string): string {
@@ -51,11 +51,46 @@ function formatAnnouncementBody(value: string): { html: string; text: string } {
     return formatAnnouncementMarkup(normalizeAnnouncementBody(value));
 }
 
+export type AnnouncementEmailStyle = 'classic' | 'editorial' | 'celebration' | 'bulletin';
+export type AnnouncementAttachmentPlacement = 'top' | 'bottom' | 'attachment';
+
+export interface AnnouncementInlineImage {
+    src: string;
+    alt: string;
+    placement: 'top' | 'bottom';
+}
+
+const SERIF_FONT = "Georgia,'Times New Roman',Times,serif";
+const EDITORIAL_BG = '#FAF7F2';
+const EDITORIAL_BORDER = '#E7E0D4';
+const CELEBRATION_HEADER_BG = '#064E3B';
+const CELEBRATION_GOLD = '#FCD34D';
+const BULLETIN_HEADER_BG = '#F8FAFC';
+
+function safeInlineImageSrc(src: string): string | null {
+    const trimmed = src.trim();
+    if (/^cid:[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
+    if (/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(trimmed)) return trimmed;
+    return null;
+}
+
+function renderInlineImageBlock(image: AnnouncementInlineImage | null | undefined, position: 'top' | 'bottom'): string {
+    if (!image || image.placement !== position) return '';
+    const src = safeInlineImageSrc(image.src);
+    if (!src) return '';
+    const padding = position === 'top' ? '4px 40px 20px' : '8px 40px 4px';
+    return `<tr><td class="beverly-email-content" style="padding:${padding};">
+             <img src="${src}" alt="${esc(image.alt)}" style="display:block;width:100%;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;border-radius:10px;">
+           </td></tr>`;
+}
+
 interface LayoutOpts {
     preheader: string;
     eyebrow: string;
     heading: string;
     bodyHtml: string;
+    style?: AnnouncementEmailStyle;
+    inlineImage?: AnnouncementInlineImage | null;
     highlightHtml?: string;
     cautionHtml?: string;
     ctaLabel?: string;
@@ -64,6 +99,12 @@ interface LayoutOpts {
 }
 
 function layout(opts: LayoutOpts): string {
+    const style: AnnouncementEmailStyle = opts.style ?? 'classic';
+    const topImage = renderInlineImageBlock(opts.inlineImage, 'top');
+    const bottomImage = renderInlineImageBlock(opts.inlineImage, 'bottom');
+    const pageBg = style === 'editorial' ? EDITORIAL_BG : BG;
+    const cardBorder = style === 'editorial' ? EDITORIAL_BORDER : BORDER;
+    const isCenteredLogo = style === 'editorial' || style === 'celebration';
     const cta = opts.ctaLabel && opts.ctaUrl
         ? `<tr><td style="padding:8px 40px 4px;">
              <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="border-radius:10px;background:${BRAND};">
@@ -93,6 +134,35 @@ function layout(opts: LayoutOpts): string {
             .join('')}</tr></table></td></tr>`
         : '';
 
+    const cardHeader = style === 'celebration'
+        ? `<tr><td class="beverly-email-content beverly-celebration-head" style="background:${CELEBRATION_HEADER_BG};padding:34px 40px 28px;text-align:center;">
+             <span style="display:inline-block;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:${CELEBRATION_GOLD};margin-bottom:10px;">${esc(opts.eyebrow)}</span>
+             <h1 style="margin:0;font-size:24px;line-height:1.3;color:#ffffff;font-weight:700;font-family:${SERIF_FONT};">${opts.heading}</h1>
+           </td></tr>`
+        : style === 'editorial'
+            ? `<tr><td style="height:4px;background:${BRAND};font-size:0;line-height:0;">&nbsp;</td></tr>
+               <tr><td class="beverly-email-content" style="padding:36px 40px 12px;text-align:center;">
+                 <span style="display:block;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:${BRAND_DARK};margin-bottom:10px;">${esc(opts.eyebrow)}</span>
+                 <h1 class="beverly-email-heading" style="margin:0 0 8px;font-size:25px;line-height:1.3;color:${INK};font-weight:700;font-family:${SERIF_FONT};">${opts.heading}</h1>
+               </td></tr>`
+            : style === 'bulletin'
+                ? `<tr><td style="height:4px;background:${BRAND};font-size:0;line-height:0;">&nbsp;</td></tr>
+                   <tr><td class="beverly-email-content beverly-bulletin-head" style="background:${BULLETIN_HEADER_BG};border-bottom:1px solid ${BORDER};padding:26px 40px 22px;">
+                     <span style="display:inline-block;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${BRAND_DARK};background:${BRAND_TINT};border:1px solid ${BRAND_TINT_BORDER};border-radius:999px;padding:3px 10px;margin-bottom:10px;">${esc(opts.eyebrow)}</span>
+                     <h1 class="beverly-email-heading" style="margin:0;font-size:21px;line-height:1.3;color:${INK};font-weight:700;">${opts.heading}</h1>
+                   </td></tr>`
+                : `<tr><td class="beverly-email-content" style="padding:36px 40px 4px;">
+                     <span style="display:block;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${BRAND_DARK};margin-bottom:10px;">${esc(opts.eyebrow)}</span>
+                     <h1 class="beverly-email-heading" style="margin:0 0 16px;font-size:22px;line-height:1.3;color:${INK};font-weight:700;">${opts.heading}</h1>
+                   </td></tr>`;
+
+    const bodyTopPadding = style === 'classic' ? (topImage ? '4px' : '0px') : '24px';
+    const bodyLineHeight = style === 'editorial' ? '1.75' : '1.65';
+    const bodyFont = style === 'editorial' ? "Georgia,'Times New Roman',Times,serif" : FONT;
+    const topImageAdjusted = topImage && style !== 'classic'
+        ? topImage.replace('padding:4px 40px 20px;', 'padding:24px 40px 4px;')
+        : topImage;
+
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -106,6 +176,7 @@ function layout(opts: LayoutOpts): string {
   @media (prefers-color-scheme: dark) {
     .beverly-email-page { background:#071218 !important; }
     .beverly-email-card { background:#0C1922 !important; border-color:#263845 !important; }
+    .beverly-bulletin-head { background:#10222E !important; border-bottom-color:#263845 !important; }
     .beverly-email-heading, .beverly-email-body { color:#F8FAFC !important; }
     .beverly-email-muted { color:#CBD5E1 !important; }
     .beverly-email-rule { background:#263845 !important; }
@@ -116,19 +187,19 @@ function layout(opts: LayoutOpts): string {
   }
 </style>
 </head>
-<body class="beverly-email-page" style="margin:0;padding:0;background:${BG};font-family:${FONT};-webkit-font-smoothing:antialiased;">
+<body class="beverly-email-page" style="margin:0;padding:0;background:${pageBg};font-family:${FONT};-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">${esc(opts.preheader)}</div>
-  <table class="beverly-email-page" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BG};padding:40px 16px;">
+  <table class="beverly-email-page" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${pageBg};padding:40px 16px;">
     <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;">
 
         <!-- The supplied Beverly mark sits on a fixed white tile. This keeps its
              dark artwork readable when phone mail clients switch the surrounding
              message to dark mode, without relying on image-inverting behaviour. -->
-        <tr><td style="padding:0 4px 20px;">
+        <tr><td align="${isCenteredLogo ? 'center' : 'left'}" style="padding:0 4px 20px;">
           <table class="beverly-logo-shell" role="presentation" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;">
-            <tr><td style="padding:8px;">
-              <img src="${logoUrl()}" width="52" height="52" alt="Beverly" style="display:block;border:0;outline:none;text-decoration:none;width:52px;height:52px;">
+            <tr><td style="padding:8px 14px;">
+              <img src="${logoUrl()}" width="125" height="44" alt="Beverly" style="display:block;border:0;outline:none;text-decoration:none;width:125px;height:44px;">
             </td></tr>
           </table>
         </td></tr>
@@ -137,17 +208,18 @@ function layout(opts: LayoutOpts): string {
 
         <!-- card -->
         <tr><td>
-        <table class="beverly-email-card" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid ${BORDER};border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
-          <tr><td class="beverly-email-content" style="padding:36px 40px 4px;">
-            <span style="display:block;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${BRAND_DARK};margin-bottom:10px;">${esc(opts.eyebrow)}</span>
-            <h1 class="beverly-email-heading" style="margin:0 0 16px;font-size:22px;line-height:1.3;color:${INK};font-weight:700;">${opts.heading}</h1>
-            <div class="beverly-email-body" style="font-size:15px;line-height:1.65;color:${INK};">${opts.bodyHtml}</div>
+        <table class="beverly-email-card" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid ${cardBorder};border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+          ${cardHeader}
+          ${topImageAdjusted}
+          <tr><td class="beverly-email-content" style="padding:${bodyTopPadding} 40px 4px;">
+            <div class="beverly-email-body" style="font-size:15px;line-height:${bodyLineHeight};color:${INK};font-family:${bodyFont};">${opts.bodyHtml}</div>
           </td></tr>
+          ${bottomImage}
           ${highlight}
           ${caution}
           ${cta}
           <tr><td class="beverly-email-content" style="padding:28px 40px 32px;">
-            <div class="beverly-email-rule" style="height:1px;background:${BORDER};margin-bottom:20px;"></div>
+            <div class="beverly-email-rule" style="height:1px;background:${cardBorder};margin-bottom:20px;"></div>
             <p class="beverly-email-muted" style="margin:0 0 4px;font-size:13px;color:${MUTED};">— The Beverly Team</p>
             ${opts.footerNote ? `<p style="margin:12px 0 0;font-size:12px;line-height:1.6;color:${FAINT};">${opts.footerNote}</p>` : ''}
           </td></tr>
@@ -385,15 +457,23 @@ export function genericEmail(opts: { fullName: string; title: string; body: stri
 
 // ── Admin announcement ────────────────────────────────────────────────────────
 
-export function adminAnnouncementEmail(opts: { name: string; title: string; body: string }): EmailContent {
+export function adminAnnouncementEmail(opts: {
+    name: string;
+    title: string;
+    body: string;
+    style?: AnnouncementEmailStyle;
+    inlineImage?: AnnouncementInlineImage | null;
+}): EmailContent {
     const name = firstName(opts.name);
     const formatted = formatAnnouncementBody(opts.body);
     return {
         subject: opts.title,
         html: layout({
-            eyebrow: 'Announcement',
+            eyebrow: opts.style === 'bulletin' ? 'Official Notice' : opts.style === 'celebration' ? 'Special Message' : 'Announcement',
             heading: esc(opts.title),
             preheader: formatted.text,
+            style: opts.style ?? 'classic',
+            inlineImage: opts.inlineImage ?? null,
             bodyHtml: `<p style="margin:0 0 18px;">Hi ${esc(name)},</p>${formatted.html}`,
         }),
         text: `Hi ${name},\n\n${formatted.text}\n\n— The Beverly Team\n\nNeed help? info@acoblighting.com · infoacob@gmail.com · +234 704 920 2634 · +234 803 290 2825 · www.acoblighting.com`,
