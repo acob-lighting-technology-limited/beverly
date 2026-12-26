@@ -130,14 +130,10 @@ function isRateLimitError(error: { name?: string; message?: string } | null | un
     return error.name === 'rate_limit_exceeded' || /rate.?limit|too many requests|429/i.test(error.message ?? '');
 }
 
-async function sendSingleWithRetry(
-    c: Resend,
-    m: SendEmailOpts,
-    idempotencyKey?: string,
-): Promise<EmailResult> {
+function singlePayload(m: SendEmailOpts) {
     const brandAttachments = inlineBrandAttachments(m.html) ?? [];
     const combinedAttachments = [...brandAttachments, ...(m.attachments ?? [])];
-    const payload = {
+    return {
         from: env.RESEND_FROM,
         to: m.to,
         subject: m.subject,
@@ -147,6 +143,14 @@ async function sendSingleWithRetry(
         attachments: combinedAttachments.length ? combinedAttachments : undefined,
         tags: m.tag ? [{ name: 'category', value: sanitizeTag(m.tag) }] : undefined,
     };
+}
+
+async function sendSingleWithRetry(
+    c: Resend,
+    m: SendEmailOpts,
+    idempotencyKey?: string,
+): Promise<EmailResult> {
+    const payload = singlePayload(m);
     const options = idempotencyKey ? { idempotencyKey } : undefined;
     const delays = [600, 1200];
     for (let attempt = 0; ; attempt++) {
@@ -157,6 +161,47 @@ async function sendSingleWithRetry(
             continue;
         }
         throw new Error(error.message);
+    }
+}
+
+export type QueuedSendOutcome =
+    | { kind: 'sent'; messageId: string }
+    /** Nothing was accepted and no other message would be either (quota, rate limit, configuration). */
+    | { kind: 'halt'; message: string }
+    /** This message is invalid and was not sent. */
+    | { kind: 'rejected'; message: string }
+    /** The key was already used with different content, so an earlier attempt may have been sent. */
+    | { kind: 'conflict'; message: string }
+    /** Unknown whether it was accepted. Safe to repeat only with the same idempotency key. */
+    | { kind: 'unknown'; message: string };
+
+const HALT_ERRORS = /rate_limit|quota|api_key|from_address|invalid_access|security_error/;
+const REJECTED_ERRORS = /validation_error|invalid_parameter|missing_required_field|invalid_attachment/;
+
+/** One queued send, reporting what is known about the outcome instead of throwing. */
+export async function sendQueuedEmail(m: SendEmailOpts, idempotencyKey: string): Promise<QueuedSendOutcome> {
+    const c = getClient();
+    const payload = singlePayload(m);
+    const delays = [600, 1200];
+    for (let attempt = 0; ; attempt++) {
+        let error: { name?: string; message?: string; statusCode?: number | null };
+        try {
+            const response = await c.emails.send(payload, { idempotencyKey });
+            if (!response.error) return { kind: 'sent', messageId: response.data?.id ?? '' };
+            error = response.error;
+        } catch (thrown: any) {
+            return { kind: 'unknown', message: thrown?.message ?? 'Email request failed' };
+        }
+        if (attempt < delays.length && isRateLimitError(error)) {
+            await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+            continue;
+        }
+        const name = error.name ?? '';
+        const message = error.message ?? 'Email delivery failed';
+        if (isRateLimitError(error) || HALT_ERRORS.test(name) || error.statusCode === 401 || error.statusCode === 403) return { kind: 'halt', message };
+        if (name === 'invalid_idempotent_request') return { kind: 'conflict', message };
+        if (REJECTED_ERRORS.test(name)) return { kind: 'rejected', message };
+        return { kind: 'unknown', message };
     }
 }
 

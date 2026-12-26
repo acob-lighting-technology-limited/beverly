@@ -1080,7 +1080,8 @@ const walletMaintenanceTasks = new Set([
   "appliance-weekly-summary",
   "appliance-impact",
   "case-detection",
-  "gift-dispatch"
+  "gift-dispatch",
+  "announcement-delivery"
 ]);
 
 async function runWalletMaintenance(task) {
@@ -1121,6 +1122,10 @@ async function runWalletMaintenance(task) {
     case "case-detection": {
       const service = await import("../backend/wallet/dist/services/paid-no-token.js");
       return service.runCaseDetection();
+    }
+    case "announcement-delivery": {
+      const service = await import("../backend/wallet/dist/services/announcement-queue.js");
+      return service.runAnnouncementDeliveryCron();
     }
     case "gift-dispatch": {
       const service = await import("../backend/wallet/dist/services/gift-dispatch.js");

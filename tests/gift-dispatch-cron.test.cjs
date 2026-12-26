@@ -10,7 +10,7 @@ const api = fs.readFileSync("api/reference.js", "utf8");
 const dispatch = fs.readFileSync("backend/wallet/src/services/gift-dispatch.ts", "utf8");
 
 // Production has no worker: the gift dispatcher must be reachable through the authenticated cron endpoint.
-assert.match(api, /"gift-dispatch"\n\]\);/, "gift-dispatch is an allowed maintenance task");
+assert.match(api, /"gift-dispatch",\r?\n  "announcement-delivery"\r?\n\]\);/, "gift-dispatch is an allowed maintenance task");
 assert.match(api, /case "gift-dispatch":[\s\S]*runGiftDispatchCron\(\)/, "task runs the cron entry point");
 
 // It is scheduled every minute, with the same Vault secrets as the other wallet jobs, and no secret in the file.

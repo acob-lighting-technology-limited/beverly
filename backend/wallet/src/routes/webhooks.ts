@@ -9,6 +9,7 @@
  */
 import type { FastifyPluginAsync } from 'fastify';
 import crypto from 'node:crypto';
+import { refreshAnnouncementProgress } from '../services/announcement-queue.js';
 import { adminClient } from '../db/supabase.js';
 import { verifyWebhookSignature } from '../adapters/paystack.js';
 import { processPaystackChargeSuccess } from '../services/payment-webhooks.js';
@@ -150,7 +151,12 @@ const route: FastifyPluginAsync = async (fastify) => {
                 .select('announcement_id');
             if (updateError) throw updateError;
             const announcementId = updated?.[0]?.announcement_id;
-            if (announcementId) {
+            const { data: queueState } = announcementId
+                ? await adminClient.from('admin_announcements').select('email_queue').eq('id', announcementId).maybeSingle()
+                : { data: null };
+            // A queued announcement still has unsent rows, which counting message ids alone would miss.
+            if (queueState?.email_queue) await refreshAnnouncementProgress(announcementId);
+            else if (announcementId) {
                 const { data: deliveryRows, error: deliveryError } = await adminClient
                     .from('admin_announcement_deliveries')
                     .select('email_message_id,email_status')
